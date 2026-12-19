@@ -62,7 +62,16 @@
 ```
 obsidian_css/
 ├── .github/workflows/    # CI/CD automated build workflow
-├── obsidian/          # Core C++ cheat source files (Hooks, Visuals, Ragebot, Legitbot, ImGui)
+├── obsidian/            # Core C++ source tree
+│   ├── app/           # DLL entry, injector, preview launchers
+│   ├── core/          # Types, memory, config, math, utilities
+│   ├── sdk/           # CSS SDK wrappers and definitions
+│   ├── hooks/         # Engine, D3D and hook layer
+│   ├── features/      # Gameplay and visual features
+│   ├── models/        # Materials, chams and custom model meshes
+│   ├── ui/            # ImGui menu and loaders
+│   ├── legacy/        # Unused legacy modules
+│   └── imgui/         # Dear ImGui
 ├── scripts/              # Customizable resources (Configs, HD Fonts, Custom 3D Models)
 │   ├── configs/          # Config profiles (.ini)
 │   ├── fonts/            # TTF vector fonts (Museo, GothamPro, FontAwesome, AstriumTabs)
@@ -83,7 +92,7 @@ obsidian_css/
 
 ### macOS / Linux Standalone UI Preview Test
 ```bash
-clang++ -std=c++17 -O2 obsidian/main_mac.cpp obsidian/menu.cpp \
+clang++ -std=c++17 -O2 obsidian/app/preview_mac.cpp obsidian/ui/menu.cpp \
     obsidian/imgui/imgui.cpp obsidian/imgui/imgui_draw.cpp \
     obsidian/imgui/imgui_tables.cpp obsidian/imgui/imgui_widgets.cpp \
     obsidian/imgui/backends/imgui_impl_sdl2.cpp \

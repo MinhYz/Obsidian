@@ -4,6 +4,7 @@
 #include "math.h"
 #include "settings.h"
 #include "global.h"
+#include "utilities.h"
 
 namespace legit
 {

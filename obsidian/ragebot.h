@@ -57,7 +57,7 @@ namespace rage
 		if (!w || w->get_clip1() <= 0) return false;
 		int id = w->get_weaponid();
 		if (id == weapon_none || id == weapon_knife || id == weapon_c4 ||
-			id == weapon_hegrenade || id == weapon_flashbang || id == weapon_smokegrenade)
+			id == weapon_he_grenade || id == weapon_flashbang || id == weapon_smoke_grenade)
 			return false;
 		return w->next_primary_attack() <= global::curtime;
 	}

@@ -1,0 +1,53 @@
+# Build and Object Files
+*.o
+*.obj
+*.slo
+*.lo
+*.d
+*.gch
+*.pch
+
+# Compiled Libraries & Executables
+*.so
+*.dylib
+*.dll
+*.a
+*.lib
+*.lai
+*.la
+*.exe
+*.out
+*.app
+*.pdb
+*.iobj
+*.ipdb
+
+# Visual Studio & IDE Caches
+.vs/
+*.vsidx
+*.suo
+*.user
+*.lock
+*.db
+*.db-shm
+*.db-wal
+*.opendb
+*.ipch
+*.log
+*.tlog
+*.recipe
+Release/
+Debug/
+x86/
+x64/
+output/
+obsidian-release-x86.zip
+
+# Runtime & OS Artifacts
+.DS_Store
+*.ini
+donttouch.txt
+obsidian_test
+DXSDK_Jun10.exe
+releases_downloads/
+imgui_releases_extracted/

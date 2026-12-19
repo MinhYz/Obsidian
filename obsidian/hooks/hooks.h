@@ -674,7 +674,7 @@ namespace hooks
 				netchannel = null;
 				o_send_datagram = null;
 			}
-			else if (_clientstate && _clientstate->m_NetChannel && sets->misc.fake_ping > 0 && !netchannel)
+			else if (sets->misc.fake_ping > 0 && !netchannel && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
 			{
 				netchannel = new memory::vthook((dword**)_clientstate->m_NetChannel);
 				if (netchannel)

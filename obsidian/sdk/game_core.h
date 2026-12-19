@@ -184,14 +184,16 @@ namespace game
 				console::write_hex("[+] GetModelForName", (dword)GetModelForName, darkgreen);
 			}
 
-			dword pat_cs = memory::pattern("engine.dll", "8B 0D ? ? ? ? 81 F9");
-			if (pat_cs && !IsBadReadPtr((void*)(pat_cs + 0x2), sizeof(DWORD)))
+			// CClientState is a static global object in engine.dll.
+			// v92: engine.dll + 0x4777B8 (not a pointer variable).
+			constexpr DWORD kClientStateRva = 0x4777B8;
+			if (HMODULE hEngine = GetModuleHandleA("engine.dll"))
 			{
-				DWORD ptr_cs = *(DWORD*)(pat_cs + 0x2);
-				if (ptr_cs && !IsBadReadPtr((void*)ptr_cs, sizeof(DWORD)))
+				cclientstate* cs = (cclientstate*)((DWORD)hEngine + kClientStateRva);
+				if (!IsBadReadPtr((void*)cs, 0x14))
 				{
-					clientstate = *(cclientstate**)ptr_cs;
-					if (clientstate) console::write_hex("[+] clientstate", (dword)clientstate, darkgreen);
+					clientstate = cs;
+					console::write_hex("[+] clientstate", (dword)clientstate, darkgreen);
 				}
 			}
 		}

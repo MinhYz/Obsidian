@@ -1,109 +1,178 @@
-# 🔥 OBSIDIAN CS:S v92 (Steam & Non-Steam)
+# OBSIDIAN CS:S
 
-> **Next-Generation Internal Framework & Visuals Engine for Counter-Strike: Source**  
-> Complete redesign featuring modern UI architectures, advanced combat algorithms, 3D character customizations, and robust server bypasses.
+**Internal visual & gameplay framework for Counter-Strike: Source (x86 / Steam & Non-Steam).**
 
----
-
-## ✨ Key Features & Enhancements
-
-### 🎯 1. Combat & Ragebot
-* **Magic Bullet & Instant Hitscan**: Ultra-precise target acquisition targeting head, neck, chest, and pelvis with multi-point scanning.
-* **100% Pinpoint Accuracy While Moving**: Active `Autostop` counter-strafing combined with standalone recoil & spread compensation (`NoRecoil` & `NoSpread`).
-* **Anti-Aim Engine**:
-  * Spinbot (Silent server-side desync or visual client spin).
-  * Pitch: Down (Emotion 89°), Up (-89°), Zero.
-  * Yaw: Backward (180°), Jitter, Sideways (90°).
-* **Autowall (Bullet Penetration)**: Accurate wall-penetration calculation with surface material analysis and minimum damage thresholds.
-
-### 🏹 2. Legitbot & Backtrack Engine
-* **Humanized Smooth Aimbot**: Curve-based smoothing with recoil control system (RCS) pitch & yaw multipliers.
-* **14-Tick Backtrack**: Extended historical position matrix with lag compensation and customizable tick records.
-* **Intelligent Auto Knife (Knifebot)**: Automatic range detection (65-75 units) with health/armor analysis for automatic right-click backstab kills.
-
-### 👁️ 3. Visuals & ESP Engine
-* **2D & 3D ESP Overlays**: Bounding boxes, skeleton bones, dynamic health/armor/ammo bars, active weapons, and snaplines.
-* **Tactical Player Flags**: Real-time status indicators on bounding boxes (`HK` armor, `KIT` defuser, `BLIND` flashed, `DUCK`, and `$MONEY`).
-* **Out of FOV (OOF) Arrows**: Rotating offscreen pointer triangles around screen center pointing towards flanking/behind enemies with distance indicators.
-* **Footstep Sound ESP**: 3D expanding ripple rings and `[STEP]` text markers rendered at footstep & gunshot origins.
-* **Rainbow Trail**: Animated HSV spectrum light trail flowing behind the player during movement with speed controls.
-* **3D Asian Rice Hat**: Customizable 3D conical hat rendering above player heads with radius and height sliders.
-* **Thirdperson Without `sv_cheats`**: Client-side view setup override with ray-traced collision against walls (works on any server).
-* **Spectator Mode ESP**: ESP remains 100% active and visible when dead or spectating other players.
-
-### 🎭 4. Custom 3D Character Models
-* **Plug-and-Play `scripts/models/` System**: Automatically installs custom models into the game folder on injection.
-* **Supported Models**:
-  * `Phoenix Terrorist (T)`
-  * `Leet Krew (T)`
-  * `SAS Gasmask (CT)`
-  * `GIGN SWAT (CT)`
-  * `Hostage (Scientist)`
-  * `Cissia ZZZ (Zenless Zone Zero)`
-* **Local Player Only Option**: Apply transformations exclusively to your character in thirdperson while keeping enemies standard.
-
-### 🏃 5. Movement & Server Bypasses
-* **Fake Duck**: 14-tick packet choke cycle allowing standing view shooting while maintaining crouching hitbox.
-* **Slowwalk**: Velocity limiting (35 units/s) for silent movement with zero running spread penalty.
-* **Bunnyhop & Auto-Strafer**: Perfect jump timing and air-strafe acceleration.
-* **Fake Ping / Network Latency Spike**: NetChannel datagram sequence manipulation for high ping simulation and expanded backtrack windows.
-* **SV_Pure & Anti-SMAC Bypasses**: Pitch clamping (-89° to +89°), clean angle normalization, and pure check circumvention.
-
-### 🎨 6. Multi-Architecture UI Menu (Default Key: `INSERT`)
-* **Gamesense (Skeet Classic)**: Emerald accent, top rainbow glow bar, and iconic icon navigation.
-* **Neverlose 2.0 HUD**: Electric cyan theme, categorized subtabs, profile manager, and interactive presets.
-* **Aternos 3D Visualizer**: Sleek dark layout with live 3D ESP mannequin preview window.
-* **Synthetic Honeycomb**: Futuristic space galaxy theme with interactive 7-hexagon navigation.
+Obsidian is a modular C++ internal built around a DirectX 9 + ImGui overlay, with a clean separation between SDK wrappers, hooking, gameplay features, rendering and UI.
 
 ---
 
-## 📂 Project Structure
+## Highlights
 
-```
+- **DirectX 9 / ImGui overlay** with multiple complete menu layouts and themes
+- **Legitbot suite**: aimbot, RCS, triggerbot, backtrack, knifebot
+- **Ragebot suite**: target selection, autowall, autostop, recoil/spread compensation, anti-aim
+- **Visuals**: ESP, chams, skeleton, flags, out-of-FOV indicators, footstep/sound ESP, bullet tracers, kill effects and more
+- **Model & skin system**: custom player models, weapon skins, hand chams, 3D accessories
+- **Movement & network tools**: bunnyhop, auto-strafer, slowwalk, fake duck, fake ping
+- **Clean SDK layer** with reverse-engineered interface wrappers and netvar offsets
+- **Standalone UI preview build** for macOS/Linux development
+
+---
+
+## Feature Overview
+
+### Combat
+
+| Module | Details |
+| --- | --- |
+| Legit Aimbot | Humanized smoothing, configurable hitboxes, FOV, RCS, kill/shot delay |
+| Backtrack | Historical hitbox records with configurable ticks and visual styles |
+| Triggerbot | Hitbox filtering, delay, key bind support |
+| Knifebot | Range-based slash/stab logic with visibility checks and armor/health handling |
+| Ragebot | Multi-point hitbox scanning, autowall, autostop, minimum damage, silent angles |
+| Anti-Aim | Pitch/yaw modes, spinbot, jitter, sideways, visual thirdperson rotation |
+| Accuracy | No recoil and no spread compensation with deterministic spread analysis |
+
+### Visuals
+
+- Bounding boxes, skeletons, names, weapons and snaplines
+- Health/armor bars and tactical player flags
+- Chams with visible/ignore-Z, flat/wireframe and material styles
+- Hand/arm chams and custom weapon skins
+- Out-of-FOV arrows with distances
+- Footstep and gunshot sound ESP
+- Bullet tracers, impact rings, kill effects and screen hit pulse
+- Dynamic local player trail
+- Thirdperson with camera collision and optional `sv_cheats` bypass
+- Spectator-safe ESP
+- Custom 3D accessories: rice hat, halo, devil horns, crown, cat ears, wings and magic circle
+
+### Models & Skins
+
+- Automatically installs model packs from `scripts/models/` into `cstrike/models/`
+- Keeps model definitions in `models/model_assets.h`
+- Local-player-only model override option
+- Weapon skin materials for AK-47, Deagle, knife and grenades
+- Runtime-created chams/skin materials via the engine MaterialSystem
+
+### Movement & Utility
+
+- Bunnyhop, auto-strafer and edge-jump helpers
+- Slowwalk with configurable speed
+- Fake duck and packet choke controls
+- Fake ping / latency spike via NetChannel sequence manipulation
+- Flash/smoke removal
+- Config save/load support in `C:/obsidian/configs/`
+- Diagnostic logging and crash minidump support
+
+### Menu & UI
+
+- Default toggle key: `INSERT`
+- Panic key: `NUMPAD 5`
+- Layouts: Gamesense / Skeet, Neverlose, Aternos 3D, Synthetic, Fatality, Obsidian v4 and Neverlose v4
+- Per-layout themes, color pickers, config manager and visual preview panels
+
+---
+
+## Project Structure
+
+```text
 obsidian_css/
-├── .github/workflows/    # CI/CD automated build workflow
-├── obsidian/            # Core C++ source tree
-│   ├── app/           # DLL entry, injector, preview launchers
-│   ├── core/          # Types, memory, config, math, utilities
-│   ├── sdk/           # CSS SDK wrappers and definitions
-│   ├── hooks/         # Engine, D3D and hook layer
-│   ├── features/      # Gameplay and visual features
-│   ├── models/        # Materials, chams and custom model meshes
-│   ├── ui/            # ImGui menu and loaders
-│   ├── legacy/        # Unused legacy modules
-│   └── imgui/         # Dear ImGui
-├── scripts/              # Customizable resources (Configs, HD Fonts, Custom 3D Models)
-│   ├── configs/          # Config profiles (.ini)
-│   ├── fonts/            # TTF vector fonts (Museo, GothamPro, FontAwesome, AstriumTabs)
-│   └── models/           # Custom 3D character packages (Cissia ZZZ, etc.)
-├── obsidian.sln       # Visual Studio Solution
-└── README.md             # Project documentation
+├── .github/workflows/        # Automated Windows x86 build
+├── obsidian/
+│   ├── app/                  # DLL entry, injector, preview launchers
+│   ├── core/                 # Types, memory, config, math, logging, utilities
+│   ├── sdk/                  # CSS interfaces, netvars, game classes, trace/network helpers
+│   ├── hooks/                # Engine hooks, D3D9 renderer, events, surface drawing
+│   ├── features/             # Legit/rage combat, ESP, chams, movement, misc features
+│   ├── models/               # Model manager, custom meshes, materials, assets
+│   ├── ui/                   # ImGui menu, fonts, loaders, widgets
+│   ├── legacy/               # Unused legacy modules kept for reference
+│   └── imgui/                # Dear ImGui + backends
+├── scripts/
+│   ├── configs/              # Config profiles
+│   ├── fonts/                # UI fonts
+│   └── models/               # Custom 3D model packs
+├── obsidian.sln              # Visual Studio solution
+└── README.md
 ```
 
 ---
 
-## 🔨 Building & Injecting
+## Requirements
+
+### Windows (Full Build)
+
+- Visual Studio 2019/2022 with **Desktop development with C++** and **x86 / Win32** toolset
+- Windows SDK 10
+- DirectX SDK (June 2010) for D3D9/D3DX9 headers and libraries
+- Counter-Strike: Source (32-bit `hl2.exe`)
+
+### macOS / Linux (UI Preview Only)
+
+- Clang++ with C++17 support
+- SDL2
+- OpenGL development libraries
+
+---
+
+## Building
 
 ### Windows (Visual Studio)
-1. Open `obsidian.sln` in **Visual Studio 2019 / 2022**.
-2. Select **Release | x86** configuration.
-3. Build the solution (`obsidian.dll`).
-4. Run CS:S (`hl2.exe`) and inject using the diagnostic injector or any standard manual map injector.
 
-### macOS / Linux Standalone UI Preview Test
+1. Open `obsidian.sln`.
+2. Select **Release | Win32 (x86)**.
+3. Build the solution. Outputs are written to `output/`:
+   - `obsidian.dll` — internal framework
+   - `obsidian_injector.exe` — console injector / loader
+
+### macOS / Linux Preview
+
 ```bash
-clang++ -std=c++17 -O2 obsidian/app/preview_mac.cpp obsidian/ui/menu.cpp \
+clang++ -std=c++17 -O2 \
+    obsidian/app/preview_mac.cpp obsidian/ui/menu.cpp \
     obsidian/imgui/imgui.cpp obsidian/imgui/imgui_draw.cpp \
     obsidian/imgui/imgui_tables.cpp obsidian/imgui/imgui_widgets.cpp \
     obsidian/imgui/backends/imgui_impl_sdl2.cpp \
     obsidian/imgui/backends/imgui_impl_opengl3.cpp \
     -iquote obsidian -Iobsidian/imgui -Iobsidian/imgui/backends \
-    $(sdl2-config --cflags --libs) -framework OpenGL -o obsidian_test
-./obsidian_test
+    $(sdl2-config --cflags --libs) -framework OpenGL \
+    -o obsidian_preview_test
+./obsidian_preview_test
 ```
 
 ---
 
-## 📜 Credits & Acknowledgments
-* **Original Project**: Lovemachine CS:S
-* **Developers & Contributors**: MinhYz, Xarex, Kolo, Wav, and the UnknownCheats community.
+## Usage
+
+1. Launch Counter-Strike: Source.
+2. Run `obsidian_injector.exe`.
+3. Select the CS:S process and inject `obsidian.dll`.
+4. Press `INSERT` in-game to open or close the menu.
+5. Use `NUMPAD 5` to trigger panic mode (disables active features and closes the menu).
+
+---
+
+## Configuration & Diagnostics
+
+| Path | Purpose |
+| --- | --- |
+| `C:/obsidian/configs/` | Saved configuration profiles |
+| `obsidian_debug.txt` | Initialization trace and exception diagnostics |
+| `C:/obsidian_log.txt` | Hook installation log |
+| `crash_dump.dmp` | Crash minidump generated on fatal exception |
+
+---
+
+## Notes
+
+- Intended for x86 Counter-Strike: Source builds only.
+- The Windows build targets DirectX 9; features rely on engine interfaces and offsets validated against the supported CSS binary.
+- Use the standalone preview target when working on menu/UI code without launching the game.
+- Keep custom model packs and fonts under `scripts/` so the loader can install them automatically.
+
+---
+
+## License / Usage
+
+This repository is provided for educational and research purposes. You are responsible for complying with the terms of service of any server or platform you use.

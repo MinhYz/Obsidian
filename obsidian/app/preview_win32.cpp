@@ -61,6 +61,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	if (!CreateDeviceD3D(hwnd))
 	{
 		CleanupDeviceD3D();
+		DestroyWindow(hwnd);
 		UnregisterClass(wc.lpszClassName, wc.hInstance);
 		return 1;
 	}
@@ -127,7 +128,6 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		skeet_cfg.OversampleH = 2;
 		skeet_cfg.OversampleV = 2;
 		skeet_cfg.PixelSnapH = true;
-		skeet_cfg.FontDataOwnedByAtlas = false;
 		static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
 		Menu::font_skeet_icons = load_font("AstriumTabs.ttf", 22.0f, &skeet_cfg, skeet_ranges);
 		if (!Menu::font_skeet_icons)
@@ -265,9 +265,8 @@ void ResetDevice()
 {
 	ImGui_ImplDX9_InvalidateDeviceObjects();
 	HRESULT hr = g_pd3dDevice->Reset(&g_d3dpp);
-	if (hr == D3DERR_INVALIDCALL)
-		IM_ASSERT(0);
-	ImGui_ImplDX9_CreateDeviceObjects();
+	if (SUCCEEDED(hr))
+		ImGui_ImplDX9_CreateDeviceObjects();
 }
 
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -280,8 +279,10 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	case WM_SIZE:
 		if (g_pd3dDevice != NULL && wParam != SIZE_MINIMIZED)
 		{
-			g_d3dpp.BackBufferWidth = LOWORD(lParam);
-			g_d3dpp.BackBufferHeight = HIWORD(lParam);
+			int nw = LOWORD(lParam), nh = HIWORD(lParam);
+			if (nw <= 0 || nh <= 0) return 0; // bỏ qua minimize / kích thước 0
+			g_d3dpp.BackBufferWidth = nw;
+			g_d3dpp.BackBufferHeight = nh;
 			ResetDevice();
 		}
 		return 0;

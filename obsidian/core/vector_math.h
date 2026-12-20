@@ -310,6 +310,11 @@ inline Vector Vector::operator+(const Vector& v) const
 	return res;
 }
 //===============================================
+inline Vector Vector::operator-(void) const
+{
+	return Vector(-x, -y, -z);
+}
+//===============================================
 inline Vector Vector::operator-(const Vector& v) const
 {
 	Vector res;

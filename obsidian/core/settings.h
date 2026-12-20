@@ -60,7 +60,6 @@ public:
 	struct
 	{
 		bool enabled = false;
-		bool friends = false;
 		bool knifebot = false;
 
 		struct
@@ -69,6 +68,8 @@ public:
 			bool hitbox[5] = { true, false, true, false, false };
 			bool style[4] = { false, true, true, true };
 			int ticks = 5;
+			int select_mode = 0; // 0 Closest FOV, 1 Max damage, 2 Lethal first, 3 Hitchance
+			bool show_hud = true;
 		} backtrack;
 
 		struct
@@ -107,6 +108,12 @@ public:
 				int silent_mode = 0; // 0: Off, 1: Client Side, 2: Server Side, 3: Perfect Silent
 			int fov_selection = 0; // 0: Static, 1: Dynamic, 2: Distance-Based
 			int aim_usage = 0; // 0: Always, 1: On Key Hold, 2: On Attack
+			bool sticky_aim = false;
+			float reaction_time = 0.0f;
+			int smooth_curve = 0; // 0 Linear, 1 Fast start, 2 Slow start
+			bool per_weapon = false;
+			bool auto_scope = false;
+			bool auto_stop = false;
 		} aim;
 
 		struct
@@ -115,13 +122,16 @@ public:
 			bind_t bind = { false, 0 };
 			bool hitbox[5] = { true, true, true, false, false };
 			float delay = 0.07f;
+			float reaction_time = 0.0f;
+			float delay_jitter = 0.0f;
+			bool scope_only = false;
+			bool auto_scope = false;
 		} trigger;
 	} legit;
 
 	struct
 	{
 		bool enabled = false;
-		bool friends = false;
 		bool autowall = false;
 		bool autoscope = false;
 		bool autoshoot = false;
@@ -140,11 +150,23 @@ public:
 		bool spinbot = false;
 		int pitch_aa = 0; // 0: Off, 1: Down (Emotion 89°), 2: Up (-89°), 3: Zero (0°)
 		int yaw_aa = 0;   // 0: Off, 1: Backwards (180°), 2: Spinbot (360°), 3: Jitter (±90°), 4: Sideways (90°)
-		float spin_speed = 25.0f;
+		float spin_speed = 540.0f;
 		int spin_mode = 0; // 0: Max-Speed liên tục, 1: Robotic / Stepped Spin
 		bool magic_bullet = false;
 		bool no_recoil = true;
 		bool no_spread = true;
+
+		// HvH additions (Phase 1)
+		int resolver_mode = 0; // 0 Off, 1 Last-angle, 2 Bruteforce, 3 Auto
+		bool resolver_arrow = true;
+		bool threat_priority = true;
+		bool lethal_aim = false;
+		bool aa_jitter_random = true;
+		bind_t aa_disable_bind = { true, 0 };
+		bool per_weapon = false;
+		float multipoint = 55.0f;
+		bool safe_point = false;
+		bool wallbang_lethal = false;
 	} rage;
 
 	struct
@@ -229,8 +251,19 @@ public:
 		float laser_sight_length = 1500.0f;
 
 		// Kill Visual Effects (Hiệu ứng hạ gục kẻ địch)
-		int kill_effect = 1; // 0: Off, 1: 3D Lightning Strike, 2: Blood Particle Fountain, 3: Ascending Skull, 4: Cyber Implosion
+		int kill_effect = 0; // 0: Off, 1: 3D Lightning Strike, 2: Blood Particle Fountain, 3: Ascending Skull, 4: Cyber Implosion
 		color kill_effect_color = color(0, 255, 255);
+
+		// Neverlose v4 visual style options (persisted, previously preview-only statics)
+		int esp_box_style = 0;      // 0 Neverlose, 1 Corner, 2 3D, 3 Glass
+		bool esp_box_fill = true;
+		bool esp_wpn_icon = true;
+		float chams_glow = 1.0f;
+		bool wpn_chams = false;
+		int last_chams = 4;         // last Chams style 1..10
+		int last_head_acc = 1;      // last Head Item 1..8 (default valid in-game)
+		int wings_style = 0;        // 0 Demon Bat, 1 Angel Feathers, 2 Cyber Mecha, 3 Butterfly
+		int circle_style = 0;       // 0 Arcane Runes, 1 Pentagram Seal, 2 Cyber Tech, 3 Celestial Lotus
 
 		// 3D Dropped Items & C4 Sky Beams (Cột sáng đồ rơi)
 		bool item_light_beams = false;
@@ -268,6 +301,11 @@ public:
 		int trail_mode = 1; // 0: Off, 1: Rainbow Wave, 2: Electric Cyan, 3: Inferno Fire, 4: Cyber Violet Plasma
 		float trail_length = 30.0f;
 		float rainbow_trail_speed = 1.0f;
+
+		// HvH indicators (Phase 2)
+		bool hvh_indicators = true;
+		bool hvh_resolver_arrow = true;
+		bool hvh_damage_log = true;
 	} visuals;
 
 	struct
@@ -275,7 +313,7 @@ public:
 		bool autopistol = false;
 		bool autojump = false;
 		bool autostrafer = false;
-		int aj_percent = 50;
+		int aj_percent = 100;
 		bool fl_spam_always = false;
 		int fake_ping = 0;
 		bool killshot = false;
@@ -305,6 +343,14 @@ public:
 		bind_t circle_strafe_bind = { false, 'T' };
 		bool edge_jump = false;        // Edge Jump Auto Helper
 		bind_t edge_jump_bind = { false, 0 };
+
+		// HvH Phase 3
+		bool fakelag_smart = false;
+		bool fakelag_peek_only = false;
+		bool auto_peek = false;
+		bind_t auto_peek_bind = { false, 'V' };
+		bool fast_stop = false;
+		bool auto_knife = true;
 
 		int draw_mode = 0;
 		float draw_time = 0.1f;

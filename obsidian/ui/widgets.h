@@ -18,39 +18,39 @@ namespace obj
 		tab_max
 	};
 
-	int page[tab_max];
-	const char* name[tab_max] = { "legit", "visuals", "misc" };
-	const char* pages_legit[3] = { "main", "aimbot", "trigger" };
+	inline int page[tab_max];
+	inline const char* name[tab_max] = { "legit", "visuals", "misc" };
+	inline const char* pages_legit[3] = { "main", "aimbot", "trigger" };
 	const char* pages_visuals[2] = { "main", "misc" };
 	const char* pages_misc[5] = { "main", "binds", "chams_colors", "esp_colors", "draw" };
-	const char* hitbox[5] = { "head", "chest", "pelvis", "arms", "legs"};
-	const char* backtrack_style[4] = { "chams", "dots", "best", "last" };
-	const char* chams[3] = { "disabled", "default", "flat" };
-	const char* chams_style[3] = { "invis", "shine", "asus" };
-	const char* other_chams[3] = { "weapon", "dropped", "asus_props" };
-	const char* other_style[5] = { "chams", "color", "invis", "shine", "asus" };
-	const char* esp_filter[6] = { "player", "weapon", "drop_nade", "throw_nade", "bomb", "defusers" };
-	const char* esp_show[6] = { "name", "box", "weapon", "line", "steps", "shots" };
-	const char* esp_bar[2] = { "health", "armor"/*, "pl_ammo", "drop_ammo"*/ };
-	const char* esp_check[2] = { "invis", "sound" };
-	const char* crosshair[3] = { "none", "always", "sniper only" };
-	const char* info_style[5] = { "ip", "enemies", "friends", "weapon", /*"ammo",*/ "hp" };
-	const char* ak47_skin[4] = { "default", "adidas", "bloodsport", "neon_rider" };
-	const char* deagle_skin[2] = { "default", "hello_kitty" };
-	const char* knife_skin[3] = { "default", "bowie", "karambit" };
-	const char* other_skins[2] = { "c4", "grenades" };
-	const char* remove[2] = { "smoke", "flash" };
-	const char* lag_mode[2] = { "default", "random" };
-	const char* draw_mode[2] = { "paint", "beam" };
+	inline const char* hitbox[5] = { "head", "chest", "pelvis", "arms", "legs"};
+	inline const char* backtrack_style[4] = { "chams", "dots", "best", "last" };
+	inline const char* chams[3] = { "disabled", "default", "flat" };
+	inline const char* chams_style[3] = { "invis", "shine", "asus" };
+	inline const char* other_chams[3] = { "weapon", "dropped", "asus_props" };
+	inline const char* other_style[5] = { "chams", "color", "invis", "shine", "asus" };
+	inline const char* esp_filter[6] = { "player", "weapon", "drop_nade", "throw_nade", "bomb", "defusers" };
+	inline const char* esp_show[6] = { "name", "box", "weapon", "line", "steps", "shots" };
+	inline const char* esp_bar[2] = { "health", "armor"/*, "pl_ammo", "drop_ammo"*/ };
+	inline const char* esp_check[2] = { "invis", "sound" };
+	inline const char* crosshair[3] = { "none", "always", "sniper only" };
+	inline const char* info_style[5] = { "ip", "enemies", "friends", "weapon", /*"ammo",*/ "hp" };
+	inline const char* ak47_skin[4] = { "default", "adidas", "bloodsport", "neon_rider" };
+	inline const char* deagle_skin[2] = { "default", "hello_kitty" };
+	inline const char* knife_skin[3] = { "default", "bowie", "karambit" };
+	inline const char* other_skins[2] = { "c4", "grenades" };
+	inline const char* remove[2] = { "smoke", "flash" };
+	inline const char* lag_mode[2] = { "default", "random" };
+	inline const char* draw_mode[2] = { "paint", "beam" };
 
-	int cur_x = 5, cur_y = 40, const menu_x = 360, const menu_y = 184, cont = tab_max;
+	inline int cur_x = 5, cur_y = 40, const menu_x = 360, const menu_y = 184, cont = tab_max;
 
 	inline bool in_range(int x, int y, int i, int z, int x1, int y1)
 	{
 		return (i >= x && i <= x1 && z >= y && z <= y1);
 	}
 
-	void on_open()
+	inline void on_open()
 	{
 		static int stdelta[2];
 
@@ -122,7 +122,7 @@ namespace obj
 		cont = tab_max;
 	}
 
-	void create_tabs()
+	inline void create_tabs()
 	{
 		for (int tab_id = legit; tab_id < tab_max; tab_id++)
 		{
@@ -168,7 +168,7 @@ namespace obj
 		}
 	}
 
-	void checkbox(int tab, const char* name, bool& value)
+	inline void checkbox(int tab, const char* name, bool& value)
 	{
 		if (sets->menu.cur_tab != tab)
 			return;
@@ -218,10 +218,11 @@ namespace obj
 
 	//TODO : ñäåëàòü +- êíîïêè ïî áîêàì
 	template< typename T >
-	void slider(int tab, const char* name, T& value, T pmin, T pmax, const char* print_type = "%i")
+	inline void slider(int tab, const char* name, T& value, T pmin, T pmax, const char* print_type = "%i")
 	{
 		if (sets->menu.cur_tab != tab)
 			return;
+		if (pmax == pmin) return;
 
 		cont++;
 
@@ -264,7 +265,7 @@ namespace obj
 		auto size = font::size(font::cont, print_type, value);
 
 		value = max(min(value, pmax), pmin);
-		int fill_pos = (float)((float)(value - pmin) / fabs(pmax - pmin)) * 90.f;
+		int fill_pos = (int)((float)((double)value - (double)pmin) / fabs((double)pmax - (double)pmin) * 90.0);
 		int x_text = max(x + (size.right / 2), x + (fill_pos / 2));
 
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
@@ -349,32 +350,37 @@ namespace obj
 		combo_t(int tab, const char* name, const char** names, int* value, int size)
 		{
 			this->selectable = false;
-
 			this->tab = tab;
 			this->name = name;
 			this->names = names;
 			this->value = value;
+			this->values = nullptr;
 			this->size = size;
-
+			this->x = this->x1 = this->y = this->y1 = this->p_cont = 0;
+			if (size > 0 && value)
+			{
+				if (*value < 0) *value = 0;
+				if (*value >= size) *value = size - 1;
+			}
 			this->on_logic();
 		}
 
 		combo_t(int tab, const char* name, const char** names, bool* values, int size)
 		{
 			this->selectable = true;
-
 			this->tab = tab;
 			this->name = name;
 			this->names = names;
+			this->value = nullptr;
 			this->values = values;
 			this->size = size;
-
+			this->x = this->x1 = this->y = this->y1 = this->p_cont = 0;
 			this->on_logic();
 		}
 
 		void on_logic()
 		{
-			if (sets->menu.cur_tab != tab)
+			if (sets->menu.cur_tab != tab || size <= 0 || !names || (!value && !values))
 				return;
 
 			cont++;
@@ -591,7 +597,7 @@ namespace obj
 		}
 	}*/
 
-	bool button(int tab, const char* name, int p_x, int p_y, int width, int height)
+	inline bool button(int tab, const char* name, int p_x, int p_y, int width, int height)
 	{
 		if (tab != -1 && tab != sets->menu.cur_tab) return false;
 
@@ -633,7 +639,7 @@ namespace obj
 		return value;
 	}
 
-	void keybinder(int tab, const char* name, bind_t& value)
+	inline void keybinder(int tab, const char* name, bind_t& value)
 	{
 		if (sets->menu.cur_tab != tab)
 			return;
@@ -692,7 +698,7 @@ namespace obj
 			{
 				for (int key_id = 2; key_id < 254; key_id++)
 				{
-					if (global::key_click[key_id] && keynames[key_id] != null)
+					if (global::key_click[key_id] && key_id < 255 && keynames[key_id] != null)
 					{
 						if (key_id == VK_ESCAPE) value.key = 0;
 						else value.key = key_id;
@@ -704,15 +710,18 @@ namespace obj
 
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
 		prim::filled_box(x, y, x1, y1, background);
-		font::draw(font::cont, x + 45, y + 7, selected, DT_CENTER | DT_VCENTER, value.key > 0 ? keynames[value.key] : "no bind");
-		font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, name);
+		const char* key_label = (value.key > 0 && value.key < 255 && keynames[value.key]) ? keynames[value.key] : "no bind";
+		font::draw(font::cont, x + 45, y + 7, selected, DT_CENTER | DT_VCENTER, "%s", key_label);
+		font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, "%s", name);
 
 		cur_y += 22;
 	}
 
-	int pageswitcher(int tab, const char** names, int size, int p_x, int p_y)
+	inline int pageswitcher(int tab, const char** names, int size, int p_x, int p_y)
 	{
-		if (tab == -1 || tab != sets->menu.cur_tab) return -1;
+		if (tab < 0 || tab >= tab_max || tab != sets->menu.cur_tab || size <= 0 || !names) return -1;
+		if (page[tab] < 0) page[tab] = 0;
+		if (page[tab] >= size) page[tab] = size - 1;
 
 		color color = color::text();
 
@@ -738,7 +747,7 @@ namespace obj
 		return page[tab];
 	}
 
-	void rgb(int tab, const char* name, color& value)
+	inline void rgb(int tab, const char* name, color& value)
 	{
 		if (sets->menu.cur_tab != tab)
 			return;
@@ -768,7 +777,7 @@ namespace obj
 	}
 		
 	//TODO : ïîôèêñèòü îòðèñîâêó ëèíèé è òä è ñäåëàòü íîðìàëüíûé êóðñîð
-	void draw_mouse()
+	inline void draw_mouse()
 	{
 		prim::filled_box(global::mouse.x - 3, global::mouse.y - 3, global::mouse.x + 3, global::mouse.y + 3, color::lm());
 	}

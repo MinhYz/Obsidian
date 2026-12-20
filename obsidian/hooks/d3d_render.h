@@ -37,13 +37,13 @@ namespace d3d
 		inline font_info fonts_info[max_fonts];
 		inline LPD3DXFONT fonts[max_fonts] = {};
 
-		void setup(e_font font_id, const char* name, dword scale, dword flags = NULL)
+		inline void setup(e_font font_id, const char* name, dword scale, dword flags = NULL)
 		{
 			if (font_id < 0 || font_id >= max_fonts) return;
 			fonts_info[font_id] = font_info(name, scale, flags);
 		}
 
-		long reset()
+		inline long reset()
 		{
 			if (!device) return S_OK;
 			for (int font_id = 0; font_id < max_fonts; font_id++)
@@ -61,7 +61,7 @@ namespace d3d
 			return S_OK;
 		}
 
-		long restore()
+		inline long restore()
 		{
 			for (int font_id = 0; font_id < max_fonts; font_id++)
 			{
@@ -77,11 +77,11 @@ namespace d3d
 
 		inline rect size(e_font font_id, const char* text, ...)
 		{
-			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return { 0, 0, 0, 0 };
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id] || !text) return { 0, 0, 0, 0 };
 			char buf[1024] = { '\0' };
 			va_list va_alist;
 			va_start(va_alist, text);
-			vsprintf_s(buf, text, va_alist);
+			vsnprintf(buf, sizeof(buf), text, va_alist);
 			va_end(va_alist);
 
 			if (!fonts[font_id]) return { 0, 0, 0, 0 };
@@ -96,7 +96,7 @@ namespace d3d
 
 		inline rect size_w(e_font font_id, const wchar_t* text, int wchars_num = -1)
 		{
-			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return { 0, 0, 0, 0 };
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id] || !text) return { 0, 0, 0, 0 };
 			rect size = { 0, 0, 0, 0 };
 			fonts[font_id]->DrawTextW(0, text, wchars_num == -1 ? wcslen(text) : wchars_num, &size, DT_CALCRECT, D3DCOLOR_RGBA(0, 0, 0, 255));
 
@@ -106,15 +106,14 @@ namespace d3d
 			return { width, height, width, height };
 		}
 
-		void draw(e_font font_id, int x, int y, color p_color, DWORD flag, const char* fmt, ...)
+		inline void draw(e_font font_id, int x, int y, color p_color, DWORD flag, const char* fmt, ...)
 		{
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id] || !fmt) return;
 			char buf[1024] = { '\0' };
 			va_list va_alist;
 			va_start(va_alist, fmt);
-			vsprintf_s(buf, fmt, va_alist);
+			vsnprintf(buf, sizeof(buf), fmt, va_alist);
 			va_end(va_alist);
-
-			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return;
 			rect position = { x, y, 0, 0 };
 
 			if (flag != null)
@@ -129,13 +128,13 @@ namespace d3d
 			fonts[font_id]->DrawTextA(0, buf, -1, &position, DT_TOP | DT_LEFT | DT_NOCLIP, D3DCOLOR_RGBA(p_color.r, p_color.g, p_color.b, p_color.a));
 		}
 
-		void draw_w(e_font font_id, int x, int y, color p_color, DWORD flag, const wchar_t* fmt, ...)
+		inline void draw_w(e_font font_id, int x, int y, color p_color, DWORD flag, const wchar_t* fmt, ...)
 		{
-			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return;
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id] || !fmt) return;
 			wchar_t buf[1024] = { '\0' };
 			va_list va_alist;
 			va_start(va_alist, fmt);
-			vswprintf_s(buf, fmt, va_alist);
+			vswprintf(buf, sizeof(buf) / sizeof(wchar_t), fmt, va_alist);
 			va_end(va_alist);
 
 			rect position = { x, y, 0, 0 };
@@ -350,7 +349,7 @@ namespace d3d
 	}
 
 	//(c) tgf a5
-	bool screen_transform(const Vector& point, Vector& screen)
+	inline bool screen_transform(const Vector& point, Vector& screen)
 	{
 		if (!_engine) return true;
 		const auto& worldToScreen = _engine->w2s_matrix();
@@ -377,7 +376,7 @@ namespace d3d
 	}
 
 	//(c) tgf a5
-	bool w2s(const cvector& point, cvector& screen)
+	inline bool w2s(const cvector& point, cvector& screen)
 	{
 		if (global::screen.right <= 0 || global::screen.bottom <= 0)
 			return false;

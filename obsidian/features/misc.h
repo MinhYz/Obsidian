@@ -4,6 +4,7 @@
 #include "../sdk/game_defs.h"
 #include "../core/settings.h"
 #include "../sdk/network.h"
+#include "../core/utilities.h"
 #include "misc_draw.h"
 //ofstream myfile;
 
@@ -237,6 +238,32 @@ namespace misc
 		return false;
 	}
 
+	inline bool enemy_sees_local()
+	{
+		if (!_engine_trace || !_ent_list || !_engine || !global::local || !global::local->valid()) return false;
+		cvector local_eye = global::local->get_eye_pos();
+		int max_cl = _engine->get_max_clients();
+		for (int i = 1; i <= max_cl; i++)
+		{
+			if (i == global::local_id) continue;
+			centity* e = _ent_list->get_centity(i);
+			if (!e || !e->valid() || e->is_dormant()) continue;
+			if (e->get_team() == global::local->get_team()) continue;
+			cvector from = e->get_eye_pos();
+			if (from.IsZero()) continue;
+			if ((from - local_eye).LengthSqr() > 3000.0f * 3000.0f) continue;
+			itracefilter filter;
+			filter.skip = e;
+			filter.target = global::local;
+			ray_t ray; ray.Init(from, local_eye);
+			trace_t tr = {};
+			_engine_trace->trace_ray(ray, MASK_SOLID, &filter, &tr);
+			if (!tr.allsolid && (tr.fraction >= 0.99f || tr.m_pEnt == global::local))
+				return true;
+		}
+		return false;
+	}
+
 	void lag()
 	{
 		if (!sets->misc.fakelag_enabled && sets->misc.lag_factor <= 0)
@@ -246,6 +273,16 @@ namespace misc
 		}
 
 		static int choked_ticks = 0;
+		// Smart fake lag: chỉ choke khi địch có thể thấy / đang peek
+		if (sets->misc.fakelag_smart || sets->misc.fakelag_peek_only)
+		{
+			if (!shooting() && !enemy_sees_local())
+			{
+				choked_ticks = 0;
+				global::sendpacket = true;
+				return;
+			}
+		}
 		int limit = sets->misc.fakelag_enabled ? (sets->misc.fakelag_limit > 0 ? sets->misc.fakelag_limit : 14) : sets->misc.lag_factor;
 		int target_choke = max(1, min(14, limit));
 		if (sets->misc.fakelag_random > 0)
@@ -290,7 +327,8 @@ namespace misc
 					if (in_nm)
 					{
 						material->colour_modulate(0.15f, 0.15f, 0.25f);
-						material->alpha_modulate(1.0f);
+						// Tôn trọng ASUS Walls alpha kể cả khi bật nightmode
+						material->alpha_modulate(max(0.05f, min(1.0f, want_asus / 100.0f)));
 					}
 					else
 					{
@@ -404,6 +442,48 @@ namespace misc
 			global::cmd->forwardmove *= ratio;
 			global::cmd->sidemove *= ratio;
 		}
+	}
+
+	inline void auto_peek()
+	{
+		if (!sets->misc.auto_peek || !global::cmd || !global::local || !global::local->valid()) return;
+		if (sets->misc.auto_peek_bind.is() != bind_true) return;
+		if (!(global::local->get_flags() & FL_ONGROUND)) return;
+		int mt = global::local->get_movetype();
+		if (mt == movetype_ladder || mt == movetype_noclip) return;
+		static int dir = 1;
+		static float last_flip = 0.0f;
+		if (global::realtime - last_flip > 0.35f)
+		{
+			last_flip = global::realtime;
+			dir = -dir;
+		}
+		global::cmd->forwardmove = 0.0f;
+		global::cmd->sidemove = (float)(dir * 450);
+	}
+
+	inline void fast_stop()
+	{
+		if (!sets->misc.fast_stop || !global::cmd || !global::local || !global::local->valid()) return;
+		if (!(global::local->get_flags() & FL_ONGROUND)) return;
+		if (!shooting()) return;
+		cvector vel = global::local->get_velocity();
+		float spd = vel.Length2D();
+		if (spd < 5.0f)
+		{
+			global::cmd->forwardmove = 0.0f;
+			global::cmd->sidemove = 0.0f;
+			return;
+		}
+		cvector dir = vel * (-1.0f / spd);
+		Vector fwd, right, up;
+		AngleVectors(global::cmd->viewangles, &fwd, &right, &up);
+		fwd.z = 0.0f; right.z = 0.0f;
+		VectorNormalize(fwd); VectorNormalize(right);
+		float fm = fwd.x * dir.x + fwd.y * dir.y;
+		float sm = right.x * dir.x + right.y * dir.y;
+		global::cmd->forwardmove = max(-450.0f, min(450.0f, fm * 450.0f));
+		global::cmd->sidemove = max(-450.0f, min(450.0f, sm * 450.0f));
 	}
 
 	inline void fake_duck()
@@ -541,7 +621,11 @@ namespace misc
 
 		if (sets->misc.edge_jump) edge_jump();
 
+		if (sets->misc.auto_peek) auto_peek();
+
 		if (sets->misc.slow_walk) slow_walk();
+
+		if (sets->misc.fast_stop) fast_stop();
 
 		if (sets->misc.fake_duck) fake_duck();
 		

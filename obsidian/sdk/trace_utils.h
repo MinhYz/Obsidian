@@ -200,7 +200,7 @@ public:
 	bool			allsolid;				// if true, plane is not valid
 	bool			startsolid;				// if true, the initial point was in a solid area
 
-	CBaseTrace() {}
+	CBaseTrace() : startpos(0, 0, 0), endpos(0, 0, 0), fraction(0.0f), contents(0), dispFlags(0), allsolid(false), startsolid(false) {}
 
 private:
 	// No copy constructors allowed
@@ -245,33 +245,29 @@ public:
 	// Otherwise, this is the hitbox index.
 	int			hitbox;					// box hit by trace in studio
 
-	CGameTrace() {}
+	CGameTrace() : fractionleftsolid(0.0f), hitgroup(0), physicsbone(0), m_pEnt(nullptr), hitbox(0) { surface.name = nullptr; surface.surfaceProps = 0; surface.flags = 0; }
 
 private:
 	// No copy constructors allowed
 	CGameTrace(const CGameTrace& vOther);
 };
 
-bool CGameTrace::DidHitWorld() const
+inline bool CGameTrace::DidHitWorld() const
 {
-	//return m_pEnt == ClientEntityList().GetBaseEntity(0);
-	return false;
+	return game::interfaces::ent_list != nullptr && m_pEnt != nullptr && m_pEnt == game::interfaces::ent_list->get_entity(0);
 }
 
 
-bool CGameTrace::DidHitNonWorldEntity() const
+inline bool CGameTrace::DidHitNonWorldEntity() const
 {
 	return m_pEnt != NULL && !DidHitWorld();
 }
 
 
-int CGameTrace::GetEntityIndex() const
+inline int CGameTrace::GetEntityIndex() const
 {
-	//if (m_pEnt)
-	//	return m_pEnt->entindex();
-	//else
-	//	return -1;
-	return -1;
+	if (!m_pEnt || DidHitWorld()) return -1;
+	return m_pEnt->get_id();
 }
 
 //-----------------------------------------------------------------------------

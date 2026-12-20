@@ -39,7 +39,7 @@ enum weap_type : short
 #ifdef _WIN32
 inline void send_mouse(int pos_x, int pos_y, DWORD key = 0, int which_xbutton = 0)
 {
-	INPUT input;
+	INPUT input = {};
 	MOUSEINPUT mouse_input;
 	input.type = INPUT_MOUSE;
 	mouse_input.dx = pos_x;
@@ -54,7 +54,7 @@ inline void send_mouse(int pos_x, int pos_y, DWORD key = 0, int which_xbutton = 
 
 inline void send_key(WORD key, bool on)
 {
-	INPUT input;
+	INPUT input = {};
 	KEYBDINPUT key_input;
 	input.type = INPUT_KEYBOARD;
 	key_input.wVk = key;
@@ -70,7 +70,7 @@ inline void send_key(WORD key, bool on)
 /*https://docs.microsoft.com/ru-ru/windows/win32/api/winuser/ns-winuser-mouseinput*/
 /*inline void mouse_input(DWORD flags)
 {
-	INPUT input;
+	INPUT input = {};
 	MOUSEINPUT mouse_input;
 	input.type = INPUT_MOUSE;
 	mouse_input.dwFlags = flags;

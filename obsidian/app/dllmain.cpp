@@ -16,9 +16,16 @@
 #pragma comment(lib, "dbghelp.lib")
 
 static std::ofstream g_DebugLog;
+static std::mutex g_LogMutex;
+static HANDLE g_InitStopEvent = nullptr;
+static HANDLE g_InitThread = nullptr;
+static const int kMaxLoadedFonts = 32;
+static std::string g_LoadedFonts[kMaxLoadedFonts];
+static int g_LoadedFontCount = 0;
 
 void LogTrace(const std::string& msg)
 {
+	std::lock_guard<std::mutex> lk(g_LogMutex);
 	printf("%s\n", msg.c_str());
 	if (!g_DebugLog.is_open())
 	{
@@ -29,6 +36,26 @@ void LogTrace(const std::string& msg)
 		g_DebugLog << msg << std::endl;
 		g_DebugLog.flush(); // BẮT BUỘC: Unbuffered write to guarantee log line saved on crash
 	}
+}
+
+static bool InitShouldStop()
+{
+	return g_InitStopEvent && WaitForSingleObject(g_InitStopEvent, 0) == WAIT_OBJECT_0;
+}
+
+static void SleepInterruptible(DWORD ms)
+{
+	if (!g_InitStopEvent) { Sleep(ms); return; }
+	WaitForSingleObject(g_InitStopEvent, ms);
+}
+
+static void CloseDebugConsole()
+{
+	std::lock_guard<std::mutex> lk(g_LogMutex);
+	if (g_DebugLog.is_open()) g_DebugLog.close();
+	// Đóng/khôi phục stdio trước khi FreeConsole để tránh stream treo
+	fclose(stdin); fclose(stdout); fclose(stderr);
+	FreeConsole();
 }
 
 static void CreateDirectoryRecursive(const std::string& path)
@@ -158,65 +185,23 @@ static void AutoInstallCustomModels()
 	};
 	for (const char* ff : font_files)
 	{
-		if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES)
-			AddFontResourceExA(ff, FR_PRIVATE, 0);
+		if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES && AddFontResourceExA(ff, FR_PRIVATE, 0))
+		{
+			if (g_LoadedFontCount < kMaxLoadedFonts)
+				g_LoadedFonts[g_LoadedFontCount++] = ff;
+		}
 	}
 }
 
 // 2. DLL Core: Vectored Exception Handler (VEH) & Minidump Generator
-// Dump được ghi ở thread phụ để không gọi ofstream / MiniDumpWriteDump trực tiếp trên thread đang lỗi
+// Ghi dump đồng bộ trực tiếp trong VEH — không CreateThread / ofstream / heap allocation
+// (tránh UAF, closed-handle race và deadlock Loader/Heap lock khi crash).
 static volatile LONG g_Dumping = 0;
-static HANDLE g_DumpDoneEvent = nullptr;
-static DWORD g_CrashCode = 0;
-static PVOID g_CrashAddr = nullptr;
-static PEXCEPTION_POINTERS g_CrashPointers = nullptr;
-static DWORD g_CrashThreadId = 0;
-
-static DWORD WINAPI DumpWorkerThread(LPVOID)
-{
-	char crashBuf[512];
-	_snprintf_s(crashBuf, sizeof(crashBuf), _TRUNCATE,
-		"\n=============================================================\n[CRASH DETECTED] Exception Code: 0x%08X | Faulting Address: 0x%p\n=============================================================",
-		g_CrashCode, g_CrashAddr);
-	LogTrace(crashBuf);
-
-	HANDLE hDumpFile = CreateFileA("crash_dump.dmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-	if (hDumpFile != INVALID_HANDLE_VALUE)
-	{
-		// ThreadId = thread đang lỗi, ClientPointers = FALSE (in-process dump theo chuẩn MSDN)
-		MINIDUMP_EXCEPTION_INFORMATION mei = {};
-		mei.ThreadId = g_CrashThreadId; // thread đang lỗi (không phải worker thread)
-		mei.ExceptionPointers = g_CrashPointers;
-		mei.ClientPointers = FALSE;
-
-		BOOL dumpSuccess = MiniDumpWriteDump(
-			GetCurrentProcess(),
-			GetCurrentProcessId(),
-			hDumpFile,
-			(MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory),
-			&mei,
-			NULL,
-			NULL
-		);
-
-		if (dumpSuccess)
-			LogTrace("[+] MiniDump written successfully to 'crash_dump.dmp'!");
-		else
-			LogTrace("[-] Failed to write MiniDump.");
-
-		CloseHandle(hDumpFile);
-	}
-
-	if (g_DumpDoneEvent)
-		SetEvent(g_DumpDoneEvent);
-	return 0;
-}
 
 LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
 {
 	if (!pExceptionInfo || !pExceptionInfo->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
 	DWORD code = pExceptionInfo->ExceptionRecord->ExceptionCode;
-	PVOID addr = pExceptionInfo->ExceptionRecord->ExceptionAddress;
 
 	// Chỉ dump các exception chí mạng; bỏ qua first-chance C++ / RPC / debug / guard-page
 	if (code != EXCEPTION_ACCESS_VIOLATION &&
@@ -229,24 +214,25 @@ LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
 	if (InterlockedCompareExchange(&g_Dumping, 1, 0) != 0)
 		return EXCEPTION_CONTINUE_SEARCH;
 
-	g_CrashCode = code;
-	g_CrashAddr = addr;
-	g_CrashPointers = pExceptionInfo;
-	g_CrashThreadId = GetCurrentThreadId();
-	g_DumpDoneEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+	HANDLE hDumpFile = CreateFileA("crash_dump.dmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (hDumpFile != INVALID_HANDLE_VALUE)
+	{
+		MINIDUMP_EXCEPTION_INFORMATION mei = {};
+		mei.ThreadId = GetCurrentThreadId();
+		mei.ExceptionPointers = pExceptionInfo;
+		mei.ClientPointers = FALSE;
 
-	HANDLE hThread = CreateThread(NULL, 0, DumpWorkerThread, NULL, 0, NULL);
-	if (hThread)
-	{
-		WaitForSingleObject(hThread, 5000);
-		CloseHandle(hThread);
+		MiniDumpWriteDump(
+			GetCurrentProcess(),
+			GetCurrentProcessId(),
+			hDumpFile,
+			(MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory),
+			&mei,
+			NULL,
+			NULL
+		);
+		CloseHandle(hDumpFile);
 	}
-	if (g_DumpDoneEvent)
-	{
-		CloseHandle(g_DumpDoneEvent);
-		g_DumpDoneEvent = nullptr;
-	}
-	InterlockedExchange(&g_Dumping, 0);
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -265,6 +251,7 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 	LogTrace("   OBSIDIAN CS:S DEEP DIAGNOSTIC TRACE INITIALIZED        ");
 	LogTrace("=============================================================");
 
+	if (g_InitStopEvent) ResetEvent(g_InitStopEvent);
 	// Polling loop for game module availability (Timeout 30s)
 	const char* requiredModules[] = {
 		"client.dll",
@@ -296,20 +283,21 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 			break;
 		}
 
-		Sleep(200);
+		SleepInterruptible(200);
+		if (InitShouldStop()) return 0;
 	}
 
 	if (!allModulesLoaded)
 	{
 		LogTrace("[-] ERROR: Timed out waiting for game modules to load (30s). Cancelling injection.");
-		if (g_DebugLog.is_open()) g_DebugLog.close();
-		FreeConsole();
+		CloseDebugConsole();
 		FreeLibraryAndExitThread(global::dll, 0);
 		return 0;
 	}
 
 	LogTrace("[+] All required game modules present. Waiting 1000ms for VTables to settle...");
-	Sleep(1000);
+	SleepInterruptible(1000);
+	if (InitShouldStop()) return 0;
 
 	// Tìm đúng cửa sổ Valve001 của PID hiện tại (không bám cửa sổ game khác), có timeout
 	{
@@ -326,14 +314,14 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 				h = FindWindowExA(NULL, h, "Valve001", NULL);
 			}
 			if (found) break;
-			Sleep(200);
+			SleepInterruptible(200);
+			if (InitShouldStop()) return 0;
 		}
 		global::window = found;
 		if (!global::window)
 		{
 			LogTrace("[-] ERROR: Timed out waiting for game window (Valve001) of current process (30s).");
-			if (g_DebugLog.is_open()) g_DebugLog.close();
-			FreeConsole();
+			CloseDebugConsole();
 			FreeLibraryAndExitThread(global::dll, 0);
 			return 0;
 		}
@@ -391,8 +379,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 		g_VehHandle = AddVectoredExceptionHandler(0, SafeCrashHandler);
 
 		// 4. Spawn background thread safely detached from DllMain Loader Lock
-		HANDLE hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)MainInitThread, NULL, 0, NULL);
-		if (hThread) CloseHandle(hThread);
+		g_InitStopEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+		g_InitThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)MainInitThread, NULL, 0, NULL);
 
 		return TRUE;
 	}
@@ -403,8 +391,23 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 			RemoveVectoredExceptionHandler(g_VehHandle);
 			g_VehHandle = nullptr;
 		}
-		if (g_DebugLog.is_open())
-			g_DebugLog.close();
+		// Yêu cầu MainInitThread dừng và đợi nó kết thúc trước khi đóng log/unload
+		if (g_InitStopEvent) SetEvent(g_InitStopEvent);
+		if (g_InitThread)
+		{
+			WaitForSingleObject(g_InitThread, 3000);
+			CloseHandle(g_InitThread);
+			g_InitThread = nullptr;
+		}
+		if (g_InitStopEvent) { CloseHandle(g_InitStopEvent); g_InitStopEvent = nullptr; }
+		for (int i = 0; i < g_LoadedFontCount; i++)
+			RemoveFontResourceExA(g_LoadedFonts[i].c_str(), FR_PRIVATE, 0);
+		g_LoadedFontCount = 0;
+		{
+			std::lock_guard<std::mutex> lk(g_LogMutex);
+			if (g_DebugLog.is_open())
+				g_DebugLog.close();
+		}
 		return TRUE;
 	}
 	return TRUE;

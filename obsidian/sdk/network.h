@@ -69,7 +69,7 @@ public:
 	virtual bool StartStreaming(unsigned int challengeNr) = 0;
 	virtual void ResetStreaming(void) = 0;
 	virtual void SetTimeout(float seconds) = 0;
-	//virtual void SetDemoRecorder(IDemoRecorder *recorder) = 0;
+	virtual void SetDemoRecorder(void* recorder) = 0; // placeholder: keeps vtable alignment (CS:S v92)
 	virtual void SetChallengeNr(unsigned int chnr) = 0;
 
 	virtual void Reset(void) = 0;
@@ -87,12 +87,12 @@ public:
 		return SendNetMsg(*((INetMessage*)&msg), bForceReliable, bVoice);
 	}
 #endif
-	//virtual bool SendData(bf_write &msg, bool bReliable = true) = 0;
+	virtual bool SendData(void* msg, bool bReliable = true) = 0; // placeholder: keeps vtable alignment (CS:S v92)
 	virtual bool SendFile(const char* filename, unsigned int transferID) = 0;
 	virtual void DenyFile(const char* filename, unsigned int transferID) = 0;
 	virtual void RequestFile_OLD(const char* filename, unsigned int transferID) = 0; // get rid of this function when we version the
 	virtual void SetChoked(void) = 0;
-	//virtual int SendDatagram(bf_write *data) = 0;
+	virtual int SendDatagram(void* data) = 0; // placeholder: keeps vtable alignment (CS:S v92)
 	virtual bool Transmit(bool onlyReliable = false) = 0;
 
 	virtual const void*& GetRemoteAddress(void) const = 0; // void* => netadr_t => netadr_s

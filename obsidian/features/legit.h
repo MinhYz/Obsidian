@@ -40,8 +40,8 @@ namespace legit
 			return;
 		}
 
-		if (!sets->legit.friends && entity->get_team() == global::local->get_team())
-			return;
+		if (entity->get_team() == global::local->get_team())
+			return; // never target teammates
 
 		matrix3x4_t hitbox_matrix[128];
 		if (!entity->get_hitbox_matrix(hitbox_matrix, global::curtime))

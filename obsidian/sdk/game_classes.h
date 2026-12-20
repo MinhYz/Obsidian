@@ -41,6 +41,7 @@ public:
 	int get_id()
 	{
 		int id = 0;
+		if (!this || IsBadReadPtr(this, 0x10)) return id;
 #ifdef _MSC_VER
 		PVOID entity = (PVOID)this;
 
@@ -68,11 +69,13 @@ public:
 
 	int get_hp()
 	{
+		if (!this || !offsets::health || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::health);
 	}
 
 	int get_armor()
 	{
+		if (!this || !offsets::armor || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::armor);
 	}
 
@@ -91,11 +94,9 @@ public:
 				return true;
 				break;
 			case hg_head:
-				// TODO: íàéòè êàê îïðåäåëèòü íàëè÷èå øëåìàêà
-				if (true)//if (bHasHelmet())
-				{
-					return true;
-				}
+				if (offsets::helmet && !IsBadReadPtr(this, 0x10))
+					return *(bool*)((dword)this + offsets::helmet);
+				return false;
 				break;
 			default:
 				break;
@@ -107,21 +108,25 @@ public:
 
 	int get_team()
 	{
+		if (!this || !offsets::team || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::team);
 	}
 
 	int get_flags()
 	{
+		if (!this || !offsets::flags || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::flags);
 	}
 	
 	void set_flags(int flags)
 	{
+		if (!this || !offsets::flags || IsBadReadPtr(this, 0x10)) return;
 		*(int*)((dword)this + offsets::flags) = flags;
 	}
 
 	void add_eflags(DWORD dwFlags) // (c) iwebz kolo and mr-nv <3
 	{
+		if (!this || IsBadReadPtr(this, 0x178)) return;
 		PINT piEFlags = (PINT)((DWORD)this + 0x174);
 		*piEFlags |= dwFlags;
 	}
@@ -133,23 +138,26 @@ public:
 
 	int get_tickbase()
 	{
+		if (!this || !offsets::tickbase || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::tickbase);
 	}
 
 	int get_movetype()
 	{
 		// m_MoveType / m_nMoveType là uint8_t (1 byte) trong Source Engine
-		if (!offsets::move_type) return movetype_none;
+		if (!this || !offsets::move_type || IsBadReadPtr(this, 0x10)) return movetype_none;
 		return (int)*(unsigned char*)((dword)this + offsets::move_type);
 	}
 
 	int get_model_index()
 	{
+		if (!this || !offsets::model_index || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::model_index);
 	}
 
 	void set_model_index(int index)
 	{
+		if (!this || !offsets::model_index || IsBadReadPtr(this, 0x10)) return;
 		*(int*)((dword)this + offsets::model_index) = index;
 	}
 
@@ -163,11 +171,13 @@ public:
 
 	int get_money()
 	{
+		if (!this || !offsets::account || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::account);
 	}
 
 	bool is_scoped()
 	{
+		if (!this || IsBadReadPtr(this, 0x10)) return false;
 		if (offsets::is_scoped)
 			return *(bool*)((dword)this + offsets::is_scoped);
 		// CS:S v92 không có netvar m_bIsScoped -> dùng m_iFOV < 90 (sniper zoom)
@@ -181,27 +191,31 @@ public:
 
 	int get_shots()
 	{
+		if (!this || !offsets::shots_fired || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::shots_fired);
 	}
 
 	float get_next_attack()
 	{
-		if (!offsets::next_attack) return 0.0f;
+		if (!this || !offsets::next_attack || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::next_attack);
 	}
 	
 	char get_life_state() // e_ls
 	{
+		if (!this || !offsets::life_state || IsBadReadPtr(this, 0x10)) return life_dead;
 		return *(char*)((dword)this + offsets::life_state);
 	}
 
 	float get_c4_blow_time()
 	{
+		if (!this || !offsets::c4_blow || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::c4_blow);
 	}
 
 	float get_c4_timer_length()
 	{
+		if (!this || !offsets::c4_timer || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::c4_timer);
 	}
 
@@ -228,6 +242,7 @@ public:
 	// òîê ÷å òî íå ðàáîòàåò íèõóÿ
 	bool is_dormant()
 	{
+		if (!this || IsBadReadPtr(this, 0x10)) return true;
 		/*return true;
 		bool dormant;
 
@@ -247,7 +262,7 @@ public:
 		return dormant;*/
 
 		const auto networkable = this->get_clientnetworkable();
-		if (!networkable) return true;
+		if (!networkable || IsBadReadPtr(networkable, 0x10) || IsBadReadPtr(*(void**)networkable, sizeof(DWORD) * 4)) return true;
 
 		return networkable->is_dormant();
 	}
@@ -265,7 +280,7 @@ public:
 
 	const studiohdr_t* get_studiohdr()
 	{
-		if (!this || !_model_info) return nullptr;
+		if (!this || IsBadReadPtr(this, 0x10) || !_model_info) return nullptr;
 		const model_t* model = this->get_model();
 		if (!model) return nullptr;
 		return get_studiohdr_from_model(model);
@@ -330,11 +345,13 @@ public:
 
 	int get_class_id()
 	{
+		if (!this || IsBadReadPtr(this, 0x10)) return -1;
 		const auto networkable = this->get_clientnetworkable();
-		if (!networkable) return -1;
-
-		const auto client_class = networkable->get_clientclass();
-		if (!client_class) return -1;
+		if (!networkable || IsBadReadPtr(networkable, 0x10)) return -1;
+		clientclass* client_class = nullptr;
+		if (!IsBadReadPtr(*(void**)networkable, sizeof(DWORD) * 4) && *(void**)networkable)
+			client_class = networkable->get_clientclass();
+		if (!client_class || IsBadReadPtr(client_class, sizeof(clientclass))) return -1;
 
 		return client_class->class_id;
 	}
@@ -349,27 +366,35 @@ public:
 
 	bool have_defuser()
 	{
+		if (!this || !offsets::have_defuser || IsBadReadPtr(this, 0x10)) return false;
 		return *(bool*)((dword)this + offsets::have_defuser);
 	}
 
 	cvector get_origin()
 	{
+		if (!this || !offsets::origin || IsBadReadPtr(this, 0x10)) return cvector(0.0f, 0.0f, 0.0f);
 		return *(cvector*)((dword)this + offsets::origin);
 	}
 
 	const cvector& get_abs_origin() // (c) iwebz kolo and mr-nv <3
 	{
+		static const cvector zero(0.0f, 0.0f, 0.0f);
+		if (!this || IsBadReadPtr(this, sizeof(DWORD))) return zero;
+		DWORD* vt = *(DWORD**)this;
+		if (!vt || IsBadReadPtr(vt, sizeof(DWORD) * 10)) return zero;
 		typedef const Vector& (__thiscall* GetAbsOrg_t)(PVOID);
-		return ((GetAbsOrg_t)(*(PDWORD)(*(PDWORD)(this) + 0x24)))(this);
+		return ((GetAbsOrg_t)(vt[9]))(this);
 	}
 
 	void set_origin(cvector origin)
 	{
+		if (!this || !offsets::origin || IsBadReadPtr(this, 0x10)) return;
 		*(cvector*)((dword)this + offsets::origin) = origin;
 	}
 
 	cvector get_view_offset()
 	{
+		if (!this || !offsets::view_offset || IsBadReadPtr(this, 0x10)) return cvector(0.0f, 0.0f, 0.0f);
 		return *(cvector*)((dword)this + offsets::view_offset);
 	}
 
@@ -380,26 +405,31 @@ public:
 
 	cvector get_velocity()
 	{
+		if (!this || !offsets::velocity || IsBadReadPtr(this, 0x10)) return cvector(0.0f, 0.0f, 0.0f);
 		return *(cvector*)((dword)this + offsets::velocity);
 	}
 
 	void set_velocity(cvector velocity)
 	{
+		if (!this || !offsets::velocity || IsBadReadPtr(this, 0x10)) return;
 		*(cvector*)((dword)this + offsets::velocity) = velocity;
 	}
 
 	qangle get_angles()
 	{
+		if (!this || !offsets::angles || IsBadReadPtr(this, 0x10)) return qangle(0.0f, 0.0f, 0.0f);
 		return *(qangle*)((dword)this + offsets::angles);
 	}
 
 	void set_angles(cvector angles)
 	{
+		if (!this || !offsets::angles || IsBadReadPtr(this, 0x10)) return;
 		*(cvector*)((dword)this + offsets::angles) = angles;
 	}
 
 	qangle get_punch()
 	{
+		if (!this || !offsets::aimpunch || IsBadReadPtr(this, 0x10)) return qangle(0.0f, 0.0f, 0.0f);
 		return *(qangle*)((dword)this + offsets::aimpunch);
 	}
 
@@ -410,16 +440,21 @@ public:
 
 	float get_simulation_time()
 	{
+		if (!this || !offsets::sim_time || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::sim_time);
 	}
 
 	void set_simulation_time(float sim_time)
 	{
+		if (!this || !offsets::sim_time || IsBadReadPtr(this, 0x10)) return;
 		*(float*)((dword)this + offsets::sim_time) = sim_time;
 	}
 
 	icollideable* get_collideable()
 	{
+		if (!this || IsBadReadPtr(this, sizeof(DWORD))) return nullptr;
+		DWORD* vt = *(DWORD**)this;
+		if (!vt || IsBadReadPtr(vt, sizeof(DWORD) * 4)) return nullptr;
 		typedef icollideable*(__thiscall* get_collideable_fn)(void*);
 		return vfunc< get_collideable_fn>(this, 3)(this);
 	}
@@ -465,8 +500,11 @@ public:
 	//BONE_USED_BY_HITBOX 0x00000100
 	bool get_hitbox_matrix(matrix3x4_t* bone_to_world_out, float current_time = global::curtime)
 	{
+		if (!this || !bone_to_world_out || IsBadReadPtr(this, 0x10)) return false;
 		auto renderable = get_clientrenderable();
-		if (!renderable) return false;
+		if (!renderable || IsBadReadPtr(renderable, sizeof(DWORD))) return false;
+		DWORD* rvt = *(DWORD**)renderable;
+		if (!rvt || IsBadReadPtr(rvt, sizeof(DWORD) * 17)) return false;
 		return renderable->setup_bones(bone_to_world_out, 128, 0x100, current_time);
 	}
 
@@ -584,14 +622,17 @@ public:
 
 	const model_t* get_model()
 	{
+		if (!this || IsBadReadPtr(this, 0x10)) return nullptr;
 		const auto renderable = this->get_clientrenderable();
-		if (!renderable) return nullptr;
-
+		if (!renderable || IsBadReadPtr(renderable, sizeof(DWORD))) return nullptr;
+		DWORD* rvt = *(DWORD**)renderable;
+		if (!rvt || IsBadReadPtr(rvt, sizeof(DWORD) * 10)) return nullptr;
 		return renderable->get_model();
 	}
 
 	int get_spec_mode()
 	{
+		if (!this || !offsets::obs_mode || IsBadReadPtr(this, 0x10)) return 0;
 		return *(int*)((dword)this + offsets::obs_mode);
 	}
 

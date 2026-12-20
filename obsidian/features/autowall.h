@@ -167,6 +167,9 @@ namespace rage
 				// Nếu trace chạm trực tiếp target thì trả damage luôn (không cần xuyên tường)
 				if (pTarget && trace.m_pEnt == pTarget)
 				{
+					// Áp dụng range falloff cho đoạn đường còn lại tới target
+					float remDirect = (trace.endpos - vSource).Length();
+					fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, (remDirect * 0.002f));
 					scale_damage_target(hitgroup, fCurrentDamage, pTarget, get_armor_ratio(weaponid));
 					return fCurrentDamage;
 				}
@@ -175,7 +178,7 @@ namespace rage
 				if (!pSurfaceData) break;
 
 				bool bGrate = (trace.contents & 0x8) != 0;
-				fTmpLength = fSumDist + ((fRange - fSumDist) * trace.fraction);
+				fTmpLength = fSumDist + (max(0.0f, fRange - fSumDist) * trace.fraction);
 				// Chỉ nhân range modifier cho phần khoảng cách tăng thêm (tránh nhân 2 lần)
 				float deltaDist = max(0.0f, fTmpLength - fSumDist);
 				fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, (deltaDist * 0.002f));
@@ -200,10 +203,13 @@ namespace rage
 				// Finer wall-exit march (step 6.0f instead of 24.0f) for accurate crates, doors & thin walls
 				Vector vEndPos2 = trace.endpos;
 				bool found_exit = false;
+				float max_exit = (vEnd - trace.endpos).Length();
+				if (max_exit < 1.0f) return 0.0f;
 				for (float step = 6.0f; step <= 128.0f; step += 6.0f)
 				{
+					if (step > max_exit) break; // không march vượt quá điểm kết thúc
 					vEndPos2 = trace.endpos + (vDir * step);
-					if (!(_engine_trace->get_point_contents(vEndPos2, 0x200400B, nullptr) & 0x200400B))
+					if (!(_engine_trace->get_point_contents(vEndPos2, nullptr) & 0x200400B))
 					{
 						found_exit = true;
 						break;

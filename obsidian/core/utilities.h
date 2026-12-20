@@ -42,7 +42,7 @@ inline int get_grenade_kind(centity* entity)
 {
 	if (!entity || !_ent_list || IsBadReadPtr(entity, 0x10)) return 0;
 	auto net = entity->get_clientnetworkable();
-	if (!net || IsBadReadPtr(net, 0x10)) return 0;
+	if (!net || IsBadReadPtr(net, 0x10) || IsBadReadPtr(*(void**)net, sizeof(DWORD) * 4)) return 0;
 	clientclass* cc = net->get_clientclass();
 	if (!cc) return 0;
 	static int he_id = -2, flash_id = -2, smoke_id = -2, proj_id = -2;
@@ -207,14 +207,109 @@ inline void get_predicted_accuracy(centity* local, cusercmd* cmd, cweapon* weapo
 		local->set_velocity(pred.velocity);
 		local->set_flags(pred.flags);
 	}
-	weapon->update_acc_penalty();
+	// Chỉ đọc inaccuracy/spread (const-like vfunc) — KHÔNG gọi update_acc_penalty() ở đây
+	// vì hàm đó mutate/decay m_fAccuracyPenalty; engine đã tự gọi mỗi frame.
 	inacc = weapon->get_inacc();
 	spread = weapon->get_spread();
 	if (can_write)
 	{
 		local->set_velocity(old_vel);
 		local->set_flags(old_flags);
-		// Khôi phục accuracy penalty theo state gốc để không ảnh hưởng frame sau
-		weapon->update_acc_penalty();
+	}
+}
+
+// ===== HvH Phase 1: Resolver helpers =====
+namespace resolver
+{
+	struct state_t
+	{
+		bool initialized = false;
+		float last_sim = -1.0f;
+		float last_yaw = 0.0f;
+		float last_valid_yaw = 0.0f;
+		int fake_score = 0;
+		bool aa_detected = false;
+		int aa_type = 0; // 1 pitch, 2 spin/jitter, 3 mixed
+		float resolved_delta = 0.0f;
+		qangle eye_angles = qangle(0.0f, 0.0f, 0.0f);
+	};
+
+	inline state_t states[65];
+
+	inline float yaw_norm(float y)
+	{
+		while (y > 180.0f) y -= 360.0f;
+		while (y < -180.0f) y += 360.0f;
+		return y;
+	}
+
+	inline qangle get_eye_angles(centity* e)
+	{
+		if (!e || !offsets::angles) return qangle(0.0f, 0.0f, 0.0f);
+		if (IsBadReadPtr((void*)((DWORD)e + offsets::angles), sizeof(qangle))) return qangle(0.0f, 0.0f, 0.0f);
+		return *(qangle*)((DWORD)e + offsets::angles);
+	}
+
+	inline void rotate_matrix_yaw(matrix3x4_t* bones, int count, const Vector& origin, float delta_deg)
+	{
+		if (!bones || count <= 0 || fabsf(delta_deg) < 0.01f) return;
+		const float rad = delta_deg * 0.017453292519943295f;
+		const float c = cosf(rad), s = sinf(rad);
+		for (int i = 0; i < count; i++)
+		{
+			float px = bones[i].m_flMatVal[0][3] - origin.x;
+			float py = bones[i].m_flMatVal[1][3] - origin.y;
+			bones[i].m_flMatVal[0][3] = origin.x + px * c - py * s;
+			bones[i].m_flMatVal[1][3] = origin.y + px * s + py * c;
+			for (int j = 0; j < 3; j++)
+			{
+				float bx = bones[i].m_flMatVal[0][j];
+				float by = bones[i].m_flMatVal[1][j];
+				bones[i].m_flMatVal[0][j] = bx * c - by * s;
+				bones[i].m_flMatVal[1][j] = bx * s + by * c;
+			}
+		}
+	}
+
+	inline void update_state(int id, centity* e)
+	{
+		if (id < 0 || id >= 65 || !e) return;
+		state_t& st = states[id];
+		qangle eye = get_eye_angles(e);
+		float sim = e->get_simulation_time();
+		if (!st.initialized)
+		{
+			st.initialized = true;
+			st.last_sim = sim;
+			st.last_yaw = eye.y;
+			st.last_valid_yaw = eye.y;
+			st.eye_angles = eye;
+			return;
+		}
+		if (sim == st.last_sim) return;
+		float dy = yaw_norm(eye.y - st.last_yaw);
+		float pitch = eye.x;
+		bool susp_pitch = fabsf(pitch) > 75.0f;
+		bool susp_yaw = fabsf(dy) > 35.0f;
+		bool susp = susp_pitch || susp_yaw;
+		if (susp) st.fake_score = min(12, st.fake_score + 2);
+		else if (st.fake_score > 0) st.fake_score--;
+		st.aa_detected = st.fake_score >= 2;
+		if (st.aa_detected)
+		{
+			if (susp_pitch && susp_yaw) st.aa_type = 3;
+			else if (susp_pitch) st.aa_type = 1;
+			else st.aa_type = 2;
+		}
+		else st.aa_type = 0;
+		if (!susp && fabsf(dy) < 20.0f) st.last_valid_yaw = eye.y;
+		st.last_yaw = eye.y;
+		st.last_sim = sim;
+		st.eye_angles = eye;
+	}
+
+	inline void reset_all()
+	{
+		for (int i = 0; i < 65; i++) states[i] = state_t();
 	}
 }

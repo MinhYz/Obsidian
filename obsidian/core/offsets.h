@@ -21,12 +21,13 @@ namespace offsets
 	inline dword velocity = 0;
 	inline dword angles = 0;
 	inline dword sim_time = 0;
-	dword account; // money
+	inline dword account = 0; // money
 	inline dword aimpunch = 0;
 	inline dword shots_fired = 0;
 	inline dword obs_target = 0;
 	inline dword obs_mode = 0;
 	inline dword armor = 0;
+	inline dword helmet = 0;
 	inline dword c4_blow = 0;
 	inline dword c4_timer = 0;
 	inline dword model_index = 0x9C; // verified: C_BaseEntity::GetModelIndex idx74 đọc [ecx+0x9C]
@@ -125,14 +126,34 @@ namespace offsets
 		if (p_table)
 			offset = get_property(p_table, property_name);
 
-		// Fallback: quét toàn bộ recv table (prop có thể nằm ở bảng cha như DT_BasePlayer)
-		if (!offset)
+		// Fallback: chỉ quét các bảng cha hợp lệ của table được yêu cầu (không quét mù toàn bộ)
+		if (!offset && table_name)
 		{
-			for (auto t : tables)
+			static const char* const kParents[][6] = {
+				{ "DT_CSPlayer", "DT_BasePlayer", "DT_BaseCombatCharacter", "DT_BaseAnimatingOverlay", "DT_BaseAnimating", "DT_BaseEntity" },
+				{ "DT_BasePlayer", "DT_BaseCombatCharacter", "DT_BaseAnimatingOverlay", "DT_BaseAnimating", "DT_BaseEntity", nullptr },
+				{ "DT_BaseCombatWeapon", "DT_BaseAnimating", "DT_BaseEntity", nullptr, nullptr, nullptr },
+				{ "DT_WeaponUSP", "DT_BaseCombatWeapon", "DT_BaseAnimating", "DT_BaseEntity", nullptr, nullptr },
+				{ "DT_WeaponM4A1", "DT_BaseCombatWeapon", "DT_BaseAnimating", "DT_BaseEntity", nullptr, nullptr },
+				{ "DT_PlantedC4", "DT_BaseAnimating", "DT_BaseEntity", nullptr, nullptr, nullptr },
+				{ "DT_BaseAnimating", "DT_BaseEntity", nullptr, nullptr, nullptr, nullptr },
+			};
+			for (int ci = 0; ci < (int)(sizeof(kParents) / sizeof(kParents[0])) && !offset; ci++)
 			{
-				if (!t) continue;
-				offset = get_property(t, property_name);
-				if (offset) break;
+				if (_stricmp(kParents[ci][0], table_name) != 0) continue;
+				for (int pi = 1; pi < 6 && kParents[ci][pi]; pi++)
+				{
+					for (auto t : tables)
+					{
+						if (!t || !t->m_pNetTableName) continue;
+						if (_stricmp(t->m_pNetTableName, kParents[ci][pi]) == 0)
+						{
+							offset = get_property(t, property_name);
+							break;
+						}
+					}
+					if (offset) break;
+				}
 			}
 		}
 
@@ -205,6 +226,8 @@ namespace offsets
 		//coord_frame = get_offset("DT_CSPlayer", "m_fFlags") - sizeof(Vector) - sizeof(Vector) - sizeof(matrix3x4_t);
 		have_defuser = get_offset("DT_CSPlayer", "m_bHasDefuser");
 		if (!have_defuser) have_defuser = get_offset("DT_BasePlayer", "m_bHasDefuser");
+		helmet = get_offset("DT_CSPlayer", "m_bHasHelmet");
+		if (!helmet) helmet = get_offset("DT_BasePlayer", "m_bHasHelmet");
 		//c4_defuse = get_offset("DT_PlantedC4", "m_flDefuseCountDown");
 		usp_silencer = get_offset("DT_WeaponUSP", "m_bSilencerOn");
 		m4a1_silencer = get_offset("DT_WeaponM4A1", "m_bSilencerOn");

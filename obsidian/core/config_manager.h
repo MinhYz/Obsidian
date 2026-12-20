@@ -92,7 +92,6 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->spec.y, "spectators", "y"));
 
 		bools.push_back(an_var<bool>(&sets->legit.enabled, "legit.main", "enabled"));
-		bools.push_back(an_var<bool>(&sets->legit.friends, "legit.main", "friends"));
 		bools.push_back(an_var<bool>(&sets->legit.knifebot, "legit.main", "knifebot"));
 
 		bools.push_back(an_var<bool>(&sets->legit.backtrack.enabled, "legit.backtrack", "enabled"));
@@ -170,14 +169,11 @@ namespace configs
 		bools.push_back(an_var<bool>(&sets->visuals.esp_show[1], "visuals.esp", "box"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_show[2], "visuals.esp", "player_weapon"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_show[3], "visuals.esp", "lines"));
-		bools.push_back(an_var<bool>(&sets->visuals.esp_show[4], "visuals.esp", "steps"));
-		bools.push_back(an_var<bool>(&sets->visuals.esp_show[5], "visuals.esp", "shots"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_bar[0], "visuals.esp", "healthbar"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_bar[1], "visuals.esp", "armorbar"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_bar[2], "visuals.esp", "player_ammobar"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_bar[3], "visuals.esp", "weapon_ammobar"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_check[0], "visuals.esp", "invisible"));
-		bools.push_back(an_var<bool>(&sets->visuals.esp_check[1], "visuals.esp", "on_sound"));
 		bools.push_back(an_var<bool>(&sets->visuals.defuser_only_if_need, "visuals.esp", "defuser_only_if_need"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_t.r, "visuals.esp", "esp_t.r"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_t.g, "visuals.esp", "esp_t.g"));
@@ -230,9 +226,19 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->misc.slowmotion.key, "misc", "slowmotion.key"));
 		ints.push_back(an_var<int>(&sets->misc.sm_speed, "misc", "sm_speed"));
 
+		// ---- Neverlose v4 visual style options ----
+		ints.push_back(an_var<int>(&sets->visuals.esp_box_style, "visuals.nl", "esp_box_style"));
+		bools.push_back(an_var<bool>(&sets->visuals.esp_box_fill, "visuals.nl", "esp_box_fill"));
+		bools.push_back(an_var<bool>(&sets->visuals.esp_wpn_icon, "visuals.nl", "esp_wpn_icon"));
+		floats.push_back(an_var<float>(&sets->visuals.chams_glow, "visuals.nl", "chams_glow"));
+		bools.push_back(an_var<bool>(&sets->visuals.wpn_chams, "visuals.nl", "wpn_chams"));
+		ints.push_back(an_var<int>(&sets->visuals.last_chams, "visuals.nl", "last_chams"));
+		ints.push_back(an_var<int>(&sets->visuals.last_head_acc, "visuals.nl", "last_head_acc"));
+		ints.push_back(an_var<int>(&sets->visuals.wings_style, "visuals.nl", "wings_style"));
+		ints.push_back(an_var<int>(&sets->visuals.circle_style, "visuals.nl", "circle_style"));
+
 		// ---- Ragebot & Anti-Aim ----
 		bools.push_back(an_var<bool>(&sets->rage.enabled, "rage.main", "enabled"));
-		bools.push_back(an_var<bool>(&sets->rage.friends, "rage.main", "friends"));
 		bools.push_back(an_var<bool>(&sets->rage.autoscope, "rage.other", "autoscope"));
 		bools.push_back(an_var<bool>(&sets->rage.magic_bullet, "rage.other", "magic_bullet"));
 		bools.push_back(an_var<bool>(&sets->rage.no_recoil, "rage.other", "no_recoil"));
@@ -353,7 +359,6 @@ namespace configs
 		bools.push_back(an_var<bool>(&sets->misc.fake_duck_bind.hold, "misc", "fake_duck_bind.hold"));
 		ints.push_back(an_var<int>(&sets->misc.fake_duck_bind.key, "misc", "fake_duck_bind.key"));
 		bools.push_back(an_var<bool>(&sets->misc.norecoil, "misc", "norecoil"));
-		bools.push_back(an_var<bool>(&sets->misc.antismac, "misc", "antismac_dup"));
 		bools.push_back(an_var<bool>(&sets->misc.circle_strafe_bind.hold, "misc", "circle_strafe_bind.hold"));
 		ints.push_back(an_var<int>(&sets->misc.circle_strafe_bind.key, "misc", "circle_strafe_bind.key"));
 		bools.push_back(an_var<bool>(&sets->misc.edge_jump_bind.hold, "misc", "edge_jump_bind.hold"));
@@ -364,6 +369,42 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->misc.draw_start.key, "misc", "draw_start.key"));
 		bools.push_back(an_var<bool>(&sets->misc.draw_clear.hold, "misc", "draw_clear.hold"));
 		ints.push_back(an_var<int>(&sets->misc.draw_clear.key, "misc", "draw_clear.key"));
+
+		// ---- Extend Legit / Rage pack ----
+		bools.push_back(an_var<bool>(&sets->legit.aim.sticky_aim, "legit.aim", "sticky_aim"));
+		floats.push_back(an_var<float>(&sets->legit.aim.reaction_time, "legit.aim", "reaction_time"));
+		ints.push_back(an_var<int>(&sets->legit.aim.smooth_curve, "legit.aim", "smooth_curve"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.per_weapon, "legit.aim", "per_weapon"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.auto_scope, "legit.aim", "auto_scope"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.auto_stop, "legit.aim", "auto_stop"));
+		floats.push_back(an_var<float>(&sets->legit.trigger.reaction_time, "legit.trigger", "reaction_time"));
+		floats.push_back(an_var<float>(&sets->legit.trigger.delay_jitter, "legit.trigger", "delay_jitter"));
+		bools.push_back(an_var<bool>(&sets->legit.trigger.scope_only, "legit.trigger", "scope_only"));
+		bools.push_back(an_var<bool>(&sets->legit.trigger.auto_scope, "legit.trigger", "auto_scope"));
+		bools.push_back(an_var<bool>(&sets->rage.per_weapon, "rage.hvh", "per_weapon"));
+		floats.push_back(an_var<float>(&sets->rage.multipoint, "rage.hvh", "multipoint"));
+		bools.push_back(an_var<bool>(&sets->rage.safe_point, "rage.hvh", "safe_point"));
+		bools.push_back(an_var<bool>(&sets->rage.wallbang_lethal, "rage.hvh", "wallbang_lethal"));
+		// ---- HvH additions ----
+		ints.push_back(an_var<int>(&sets->legit.backtrack.select_mode, "legit.backtrack", "select_mode"));
+		bools.push_back(an_var<bool>(&sets->legit.backtrack.show_hud, "legit.backtrack", "show_hud"));
+		ints.push_back(an_var<int>(&sets->rage.resolver_mode, "rage.hvh", "resolver_mode"));
+		bools.push_back(an_var<bool>(&sets->rage.resolver_arrow, "rage.hvh", "resolver_arrow"));
+		bools.push_back(an_var<bool>(&sets->rage.threat_priority, "rage.hvh", "threat_priority"));
+		bools.push_back(an_var<bool>(&sets->rage.lethal_aim, "rage.hvh", "lethal_aim"));
+		bools.push_back(an_var<bool>(&sets->rage.aa_jitter_random, "rage.hvh", "aa_jitter_random"));
+		bools.push_back(an_var<bool>(&sets->rage.aa_disable_bind.hold, "rage.hvh", "aa_disable_bind.hold"));
+		ints.push_back(an_var<int>(&sets->rage.aa_disable_bind.key, "rage.hvh", "aa_disable_bind.key"));
+		bools.push_back(an_var<bool>(&sets->visuals.hvh_indicators, "visuals.hvh", "hvh_indicators"));
+		bools.push_back(an_var<bool>(&sets->visuals.hvh_resolver_arrow, "visuals.hvh", "hvh_resolver_arrow"));
+		bools.push_back(an_var<bool>(&sets->visuals.hvh_damage_log, "visuals.hvh", "hvh_damage_log"));
+		bools.push_back(an_var<bool>(&sets->misc.fakelag_smart, "misc.hvh", "fakelag_smart"));
+		bools.push_back(an_var<bool>(&sets->misc.fakelag_peek_only, "misc.hvh", "fakelag_peek_only"));
+		bools.push_back(an_var<bool>(&sets->misc.auto_peek, "misc.hvh", "auto_peek"));
+		bools.push_back(an_var<bool>(&sets->misc.auto_peek_bind.hold, "misc.hvh", "auto_peek_bind.hold"));
+		ints.push_back(an_var<int>(&sets->misc.auto_peek_bind.key, "misc.hvh", "auto_peek_bind.key"));
+		bools.push_back(an_var<bool>(&sets->misc.fast_stop, "misc.hvh", "fast_stop"));
+		bools.push_back(an_var<bool>(&sets->misc.auto_knife, "misc.hvh", "auto_knife"));
 
 		// ---- Menu ----
 		bools.push_back(an_var<bool>(&sets->menu.opened, "menu", "opened"));

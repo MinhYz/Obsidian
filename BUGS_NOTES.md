@@ -1,676 +1,373 @@
-# Obsidian CS:S — Tổng Hợp Kiểm Tra Lỗi Tồn Đọng (56 Bugs)
+# Obsidian CS:S — Danh Sách Lỗi & Nguy Cơ Crash (Audit Mới Nhất)
 
-- **Branch / Commit tham chiếu**: `HEAD` (`85900d0` — *Fix CClientState pointer capture causing CreateMove crash*)
-- **Ngày tổng hợp**: `2026-12-19`
-- **Ghi chú về `bugs/crash_dump.dmp`**: File dump tạo lúc `19:32` (`obsidian.dll + 0x11aa7`, `0xC0000005` đọc `0x18` khi `ECX = 0x8`) là crash của build **trước** commit `85900d0` (lỗi `_clientstate->m_NetChannel`). Commit `85900d0` đã vá tạm bằng RVA cứng `0x4777B8` (xem thêm bug `#18`).
+- **Ngày audit:** 2026-12-20
+- **Phạm vi:** Toàn bộ codebase `obsidian/` (`core/`, `sdk/`, `hooks/`, `models/`, `features/`, `ui/`, và `app/`).
+- **Tổng số lỗi đã xác minh:** **51 mục** (Phần 1: **19 lỗi** Crash/UB/Logic chính | Phần 2: **21 lỗi** Sai công dụng/Wiring/Config/UI | Phần 3: **11 lỗi** Sâu Core/SDK/D3D9/Win32/App).
 
----
-
-## Bảng Tóm Tắt Theo Nhóm
-
-| Nhóm | Phạm vi | Số lượng | Mức độ nổi bật |
-| :--- | :--- | :---: | :--- |
-| **1** | Core Engine, ABI, VTable & An toàn bộ nhớ | 18 (`#01` – `#18`) | Critical / High |
-| **2** | Packet, Networking & Command Pipeline | 5 (`#19` – `#23`) | Critical / High |
-| **3** | Combat (Silent Aim / Rage / Legit / Backtrack / Trigger / Knife) | 13 (`#24` – `#35`, `#56`) | High / Medium |
-| **4** | Movement & Misc | 3 (`#36` – `#38`) | Medium |
-| **5** | Visuals, Thirdperson, ESP, Chams, Models, DX9 & Fonts | 12 (`#39` – `#50`) | High / Medium |
-| **6** | UI (`menu.cpp`), Config, Injector, Preview Apps & Scripts | 5 (`#51` – `#55`) | Medium / Low |
-| **Tổng** | **Toàn bộ codebase** | **56** | — |
+> Toàn bộ nội dung cũ đã được xóa và thay thế bằng các lỗi mới phát hiện từ lần audit này.
 
 ---
 
-## Nhóm 1 — Core Engine, ABI, VTable & Memory Safety (Crash / UB)
+## P0 — Nguy cơ Crash, Memory Corruption & Undefined Behavior
 
-### `#01` [CRITICAL] `_globals` capture từ `server.dll` thay vì `client.dll`
-- **Vị trí**: `obsidian/sdk/game_core.h:107`, `obsidian/hooks/hooks.h:664-690`
-- **Nguyên nhân**: `pl_info_manager` capture `PlayerInfoManager002` từ **`server.dll`**.
-- **Triệu chứng**: Khi chơi Coop / server bạn bè (không tự host):
-  - Nếu chưa từng tạo phòng local → `server.dll` chưa load → `_globals == nullptr` → điều kiện `if (... && _globals && ...)` ở `hooks.h:667` **bỏ qua toàn bộ `CreateMove`** (chết sạch Rage, Silent, Legit, Trigger, Backtrack, Bhop, Anti-Aim, FakeLag, NoFlash, NoSmoke...).
-  - Nếu từng tạo phòng local trước đó → `_globals` trỏ vào `CGlobalVars` chết của `server.dll` cũ (đóng băng `curtime`/`realtime`, sai `interval_per_tick`).
-- **Hướng fix**: Lấy `CGlobalVars` từ `client.dll` (thông qua `CHLClient::Init` vtable index `0`).
+### 1. Out-of-bounds trên server 64 slot (`i == 64` tràn mảng `[64]`)
+- **File:**
+  - `obsidian/features/ragebot.h` (dòng 307–308, 322, 396, 566–569)
+  - `obsidian/core/utilities.h` (dòng 238 — `resolver::states[64]`)
+  - `obsidian/features/backtrack.h` (dòng 175 — `legit::backtrack::records[64]`)
+- **Nguyên nhân:** `max_clients` được clamp tới `64` và vòng lặp chạy `for (int i = 1; i <= max_clients; i++)`, trong khi cả hai mảng chỉ có index hợp lệ `0..63`.
+- **Ảnh hưởng:** Khi `i == 64`, ghi `resolver::states[64].resolved_delta` và đọc `records[64][ti]` (chứa `std::vector<cvecint>`) gây hỏng heap / crash ngay lập tức.
+- **Hướng sửa:** Đổi kích thước mảng lên `[65]` (index `1..64`) và luôn check `i >= 1 && i < 65` (hoặc `< 64` nếu giữ size `64`).
 
-### `#02` [CRITICAL] `class convar` thiếu 24 byte phần `ConCommandBase` (sai ABI)
-- **Vị trí**: `obsidian/sdk/game_defs.h:867-937`, `obsidian/features/ragebot.h:65-75`, `obsidian/features/misc.h:390-398`
-- **Nguyên nhân**: `convar` chỉ kế thừa `iconvar`, thiếu phần `ConCommandBase` ở đầu (`vtable`, `m_pNext`, `m_bRegistered`, `m_pszName`, `m_pszHelpString`, `m_nFlags` ở `0x14`, rồi `IConVar` mới bắt đầu ở `0x18`).
-- **Triệu chứng**:
-  - `rage::get_lerp_time()` đọc `c_interp->m_fValue` thực chất đang đọc `m_nFlags` (`0x14`) thay vì `m_fValue` (`0x2C`) → sai `tick_count`.
-  - `misc::pure_bypass()` gọi `sv_pure->set_value(0)` nhảy nhầm vào vtable index `2` của `ConCommandBase` → **crash ngay khi bật `SV_Pure Bypass`**.
-- **Hướng fix**: Sửa đầy đủ layout `ConCommandBase` + `ConVar` theo đúng ABI Source Engine CS:S v92 (và `IConVar` offset `0x18`).
+### 2. Use-After-Free con trỏ tên súng trong ESP
+- **File:** `obsidian/features/esp.h` (dòng 1420–1428), `obsidian/sdk/game_classes.h` (dòng 847)
+- **Nguyên nhân:** `const char* wname = weapon->get_name().c_str();` trỏ vào `std::string` tạm trả về theo giá trị; chuỗi tạm bị hủy ngay cuối dòng 1420 trước khi truyền `wname` vào `surf::font::draw`.
+- **Ảnh hưởng:** Dangling pointer → rác chữ hoặc access violation crash.
+- **Hướng sửa:** Giữ bằng `std::string wname = weapon->get_name();` rồi truyền `wname.c_str()`.
 
-### `#03` [CRITICAL] `ISurface::set_font_glyph_set` thiếu 2 tham số → lệch stack (`ESP +8`)
-- **Vị trí**: `obsidian/sdk/interfaces.h:126-130`
-- **Nguyên nhân**: Trong `VGUI_Surface030`, `SetFontGlyphSet` là `__thiscall` nhận **9 tham số** (`..., int flags, int nRangeMin = 0, int nRangeMax = 0`, callee dọn `0x24` byte). Wrapper hiện chỉ truyền **7 tham số** (`0x1C` byte).
-- **Triệu chứng**: Mỗi lần gọi `surf::font::setup()`, engine pop thừa 8 byte khỏi stack và đọc giá trị rác làm `nRangeMin`/`nRangeMax` → crash hoặc hỏng stack.
-- **Hướng fix**: Bổ sung 2 tham số mặc định `int nRangeMin = 0, int nRangeMax = 0` vào typedef và lời gọi `vfunc`.
+### 3. Null-pointer dereference `global::cmd` trong Backtrack ESP
+- **File:**
+  - `obsidian/features/esp.h` (dòng 1568–1570)
+  - `obsidian/features/backtrack.h` (dòng 105–109)
+  - `obsidian/hooks/hooks.h` (dòng 310, 753, 1019)
+- **Nguyên nhân:** `esp.h:1568` gọi `best_record.is_valid(entity)` mà không kiểm tra `global::cmd != nullptr`. `crecord::is_valid()` deref thẳng `global::cmd->tick_count`, trong khi `hooks.h` gán `global::cmd = nullptr` ngoài `CreateMove`, khi chết hoặc disconnect.
+- **Ảnh hưởng:** Crash chắc chắn trong `PaintTraverse` khi `style[2]` đang bật và `best_record.id == id` lúc `global::cmd == nullptr`.
+- **Hướng sửa:** Kiểm tra `global::cmd != nullptr` trước khi gọi `is_valid()` ở cả `esp.h` và ngay đầu `crecord::is_valid()`.
 
-### `#04` [CRITICAL] `IVRenderView::get_color_modulation` khai báo sai kiểu trả về (`float` thay vì `void`)
-- **Vị trí**: `obsidian/sdk/interfaces.h:681-685`
-- **Nguyên nhân**: Typedef `typedef float(__thiscall* get_blend_fn)(void*, float*);` trong khi hàm engine trả `void`.
-- **Triệu chứng**: Trên x86, compiler sinh lệnh `fstp st(0)` sau `call`, gây x87 FPU stack underflow trên mọi lần gọi `apply_chams()`.
-- **Hướng fix**: Đổi kiểu trả về của typedef và hàm thành `void`.
+### 4. Data race đa luồng (Game thread ↔ D3D9 / VGUI / `DrawModelExecute`)
+- **File:**
+  - `global::local / weapon / local_observed / cmd`: `obsidian/hooks/hooks.h` (dòng 307–310, 378, 553, 753, 781, 796, 845, 847, 1016–1019), `obsidian/models/model_manager.h` (dòng 73, 417, 440)
+  - `backtrack::records` & `best_record` (`std::vector<cvecint>`): `obsidian/features/esp.h` (dòng 1515, 1560, 1568–1570), `obsidian/features/backtrack.h` (dòng 175–176), `obsidian/models/model_manager.h` (dòng 96, 128, 143, 149)
+  - `esp::local_trail`: `obsidian/features/esp.h` (dòng 195–199 có lock `fx_mutex`, nhưng dòng 209–281 trong `draw_dynamic_trail()` không lock)
+  - `events::hitmarker::text` (`std::string`) & `hvh_log`: `obsidian/hooks/events.h` (dòng 13–28, 37, 94–99, 146, 212, 230–238)
+- **Nguyên nhân:** `global::state_mutex` (`state.h:21`) không được lock ở đâu; `std::string` / `std::vector` bị ghi/xóa/realloc ở game thread trong khi render thread đang copy hoặc gọi `.c_str()`.
+- **Ảnh hưởng:** UAF, iterator/vector invalidation, crash ngẫu nhiên khi đổi map, disconnect hoặc bật `mat_queue_mode 2`.
+- **Hướng sửa:** Bọc mutex/snapshot cho `local_trail`, `backtrack::records`/`best_record`, `hitmarker::text`/`hvh_log` và dùng snapshot an toàn hoặc lock `state_mutex` khi đọc/ghi con trỏ `global::*`.
 
-### `#05` [HIGH] `centity::is_player()` dùng vtable offset cũ `0x200` (CS:S v34)
-- **Vị trí**: `obsidian/sdk/game_classes.h:34-38`
-- **Nguyên nhân**: Offset `0x200` (index `128`) là của bản CS:S cũ (v34); bản SteamPipe / v92 đã dịch index.
-- **Triệu chứng**: `ctracefilternoplayer::ShouldHitEntity` trong `autowall.h` gọi trực tiếp `entity->is_player()` trên mọi entity chạm ray → gọi nhầm hàm / crash.
-- **Hướng fix**: Kiểm tra qua `get_class_id() == CCSPlayer` (hoặc resolve động tên class) thay vì vtable offset cứng.
+### 5. Tự khởi tạo (Uninitialized UB) toàn bộ 5 biến hitbox của Ragebot
+- **File:** `obsidian/features/ragebot.h` (dòng 243–247, 256)
+- **Nguyên nhân:** `bool hb_head_on = hb_head_on;` ... `bool hb_leg_on = hb_leg_on;` và `hb_chest_on = hb_chest_on;` khởi tạo từ chính nó thay vì đọc `sets->rage.hitbox[0..4]`.
+- **Ảnh hưởng:** Undefined behavior; toàn bộ cài đặt hitbox bị bỏ qua và đọc rác stack (có thể làm ragebot không bắn hoặc bắn sai hitbox).
+- **Hướng sửa:** Gán trực tiếp từ `sets->rage.hitbox[0]`..`sets->rage.hitbox[4]`.
 
-### `#06` [MEDIUM] `cweapon::get_data()` sai chữ ký `__thiscall`
-- **Vị trí**: `obsidian/sdk/game_defs.h:1019`, `obsidian/sdk/game_classes.h:498-501`
-- **Nguyên nhân**: Typedef `fileweaponinfo_t& (__thiscall* get_data_fn)()` thiếu tham số `void*` cho `this` và không check null `game::signatures::get_wpn_data`.
-- **Triệu chứng**: Hiện chưa được gọi, nhưng gọi tới sẽ crash ngay.
-- **Hướng fix**: Sửa thành `fileweaponinfo_t* (__thiscall* get_data_fn)(void*)`, truyền `this` và null-check `get_wpn_data`.
+### 6. `global::map_changed` bị xóa sớm → dangling `CNetChan` hook sau khi đổi map
+- **File:** `obsidian/hooks/hooks.h` (dòng 312–325, 801–838, 1011–1024)
+- **Nguyên nhân:** `endscene_hook` đặt `global::map_changed = true` khi rời game (dòng 324), nhưng nhánh `else` của `create_move_hook` lập tức gán `global::map_changed = false` (dòng 1021) mỗi tick khi `!in_game()` hoặc `!global::local`. Ngoài ra dòng 830 thiếu check `_clientstate->m_NetChannel != netchannel_ptr`.
+- **Ảnh hưởng:** Khi vào map mới, khối `if (global::map_changed)` (dòng 801) bị bỏ qua → `netchannel` trỏ vào `CNetChan` cũ đã bị hủy (hỏng fakelag/fake_ping, nguy cơ crash) và bỏ sót dọn backtrack/resolver/fake_ping.
+- **Hướng sửa:** Chỉ clear `global::map_changed = false` sau khi đã xử lý reset thành công lúc vào map mới, và re-hook `netchannel` bất cứ khi nào `_clientstate->m_NetChannel != netchannel_ptr`.
 
-### `#07` [LOW] `centity::get_spec_player()` thiếu ép kiểu `(dword)`
-- **Vị trí**: `obsidian/sdk/game_classes.h:448`
-- **Nguyên nhân**: `*(dword*)(this + offsets::obs_target)` thực hiện pointer arithmetic trên `centity*` (hiện chỉ tình cờ đúng vì `sizeof(centity) == 1`).
-- **Hướng fix**: Ép kiểu `*(dword*)((dword)this + offsets::obs_target)`.
+### 7. `KeyValues` chưa khởi tạo / lệch allocator + rò rỉ tài nguyên D3D9 khi unload/reset
+- **File:**
+  - `obsidian/models/model_manager.h` (dòng 256–270, 383–398)
+  - `obsidian/sdk/game_classes.h` (dòng 1272–1292)
+  - `obsidian/hooks/hooks.h` (dòng 496–506, 1569–1596)
+- **Nguyên nhân:**
+  - `chams::create` và `skins::create` cấp phát `key_value` bằng CRT `malloc` (chưa zero-init). Nếu `key_values::initialize()` miss pattern, vẫn gọi `load_from_buffer` và `_mat_sys->create_material` trên vùng nhớ rác. Ngoài ra engine giải phóng `KeyValues*` bằng `KeyValuesSystem()->FreeKeyValuesMemory` (lệch heap với CRT `malloc`), và leak khi `create_material` trả về `nullptr`.
+  - `hooks::remove()` không gọi `d3d::font::restore()`, `ImGui_ImplDX9_Shutdown()`, `ImGui_ImplWin32_Shutdown()`, `ImGui::DestroyContext()`, leak các `vthook` và `delete[] newvt` của `netchannel` khi còn caller.
+  - `reset_hook` (dòng 499–506) tạo lại device objects, `d3d::font::reset()` và `surf::font::setup()` ngay cả khi `o_reset(device, pp)` trả về lỗi (ví dụ `D3DERR_DEVICELOST`), đồng thời set `surf_fonts_ready = true` kể cả khi `_surface == nullptr`.
+- **Hướng sửa:** Dùng `KeyValuesSystem()->AllocKeyValuesMemory` (hoặc kiểm tra thành công `initialize()` + zero-init và hủy đúng allocator khi `create_material` trả về `nullptr`); chỉ recreate tài nguyên trong `reset_hook` khi `SUCCEEDED(hr)`; dọn đủ D3D9/ImGui khi `hooks::remove()`.
 
-### `#08` [CRITICAL] Dangling pointers khi đổi map / disconnect (Use-After-Free)
-- **Vị trí**: `obsidian/hooks/hooks.h:235-251`, `obsidian/hooks/hooks.h:311`, `obsidian/hooks/hooks.h:671-676`, `obsidian/features/misc.h:403-433`
-- **Nguyên nhân**:
-  - Khi `!_engine->in_game()`, `endscene_hook` không reset `global::local`, `global::weapon`, `global::local_observed`, `global::cmd` về `nullptr` → dòng `311` vẫn gọi `global::local->valid()` trên pointer `C_CSPlayer` đã bị giải phóng.
-  - Khi `global::map_changed == true`, dòng `673` gọi `netchannel->unhook()` ghi vtable vào `CNetChan` cũ đã bị destroy (UAF) và không `delete netchannel` (leak).
-  - `global::map_changed = false` đặt cuối `misc::run()` sau check `global::local->valid()` → kẹt `true` mỗi tick khi chết / spectate.
-- **Hướng fix**: Clear toàn bộ global entity/cmd pointers khi `!in_game()`; không ghi lại vtable vào `CNetChan` đã chết; reset `map_changed` ở đầu vòng xử lý dù còn sống hay chết.
-
-### `#09` [HIGH] `vthook` và `memory::pattern` thiếu phòng vệ
-- **Vị trí**: `obsidian/core/memory_utils.h:15-18`, `obsidian/core/memory_utils.h:67-93`
-- **Nguyên nhân**:
-  - Constructor `vthook(DWORD**)` không zero-init members; nếu `initialize()` fail sớm sẽ để lại `class_base/newvt/oldvt/vtsize` rác.
-  - Không copy RTTI pointer ở `oldvt[-1]` (`new DWORD[vtsize]` thay vì `vtsize + 1`) → crash nếu engine gọi `dynamic_cast`.
-  - `memory::pattern()` không check `GetModuleHandleA` / `GetModuleInformation` trả `NULL`/`FALSE` → đọc từ địa chỉ `0`.
-- **Hướng fix**: Zero-init members trong constructor, allocate `vtsize + 1` và copy `oldvt[-1]`, validate handle và `SizeOfImage` trong `pattern()`.
-
-### `#10` [HIGH] Race condition `unhook()`/`rehook()` trong `draw_model_execute_hook`
-- **Vị trí**: `obsidian/hooks/hooks.h:966-973`
-- **Nguyên nhân**: Hook gọi `model_render->unhook()` rồi `rehook()` hàng trăm lần mỗi frame.
-- **Triệu chứng**: Race condition / crash ngẫu nhiên khi bật multicore rendering (`mat_queue_mode 2`).
-- **Hướng fix**: Gọi thẳng hàm gốc `o_draw_model_execute` thay vì tháo/lắp vtable mỗi lần vẽ.
-
-### `#11` [CRITICAL] Ghi tràn buffer bone & xoay lặp ma trận trong `models::run`
-- **Vị trí**: `obsidian/models/model_manager.h:406-434`, `obsidian/hooks/hooks.h:926-945`
-- **Nguyên nhân**: Vòng `for (int b = 0; b < 128; b++)` ghi đủ 128 ma trận trực tiếp vào `p_custom_bone_to_world` dù engine chỉ cấp phát theo `studiohdr->numbones` (thường < 128).
-- **Triệu chứng**: Heap/scratch buffer overflow trong `studiorender.dll`; sửa in-place khiến model bị xoay lặp nhiều lần ở các pass chams/shadow.
-- **Hướng fix**: Đọc `studiohdr->numbones` (clamp `<= 128`), ghi ra bản copy local rồi truyền vào `o_draw_model_execute`.
-
-### `#12` [HIGH] `static imaterial* model_material[32]` giữ con trỏ cũ & thiếu null check
-- **Vị trí**: `obsidian/models/model_manager.h:167, 388`, `obsidian/sdk/game_classes.h:166`
-- **Nguyên nhân**: Không reset `model_material[0] = nullptr` trước `get_model_materials`; `chams::other::run` dòng `167` dereference `model_material` không null-check.
-- **Triệu chứng**: Có thể dùng con trỏ material cũ/dangling khi đổi map hoặc model không có material.
-- **Hướng fix**: Dùng mảng local khởi tạo `{ nullptr }` và null-check trước khi gọi method trên `imaterial*`.
-
-### `#13` [CRITICAL] Out-of-bounds, chia cho 0 và null `global::cmd` trong Backtrack
-- **Vị trí**: `obsidian/models/model_manager.h:71-75`, `obsidian/features/esp.h:1229`, `obsidian/features/legit_aimbot.h:58-61, 410`, `obsidian/features/backtrack.h:92`
-- **Nguyên nhân**:
-  - `model_manager.h:71-75`: `records[p_info.entity_index][... % ticks]` không check `entity_index < 64` (dòng `391` gán `is_player = true` cả cho ragdoll/entity `>= 64` có tên chứa `"player"`/`"characters"`), không check `ticks > 0` và `global::cmd`.
-  - `esp.h:1229`: gọi `global::cmd->tick_count` trong `painttraverse_hook` mà không null-check `global::cmd`, không check `id < 64` (server 64 slot có `id == 64`), không check `ticks > 0`.
-  - `legit_aimbot.h:58-61, 410`: vòng lặp `id < sets->legit.backtrack.ticks` không clamp `<= 14` và không check `player_id < 64`.
-- **Hướng fix**: Clamp `id` (`0..63`), `ticks` (`1..14`) và null-check `global::cmd` tại mọi nơi truy cập `records`.
-
-### `#14` [HIGH] Gọi `->valid()` trên pointer có thể `nullptr` (UB dưới `/O2`)
-- **Vị trí**: `obsidian/features/legit_aimbot.h:299-301`, `obsidian/features/esp.h:1348`
-- **Nguyên nhân**: Check `if (this)` bên trong `centity::valid()` bị MSVC `/O2` được phép tối ưu loại bỏ vì gọi member function trên pointer null là UB.
-- **Hướng fix**: Luôn kiểm tra `entity != nullptr && entity->valid()` và `global::local != nullptr && global::local->valid()` tại caller.
-
-### `#15` [HIGH] Null pointer & biến chưa khởi tạo trong trace / `fake_ping`
-- **Vị trí**: `obsidian/features/autowall.h:201`, `obsidian/features/trigger.h:46-60, 84-87`, `obsidian/features/misc.h:29-48`, `obsidian/core/utilities.h:24`
-- **Nguyên nhân**:
-  - `autowall.h:201`: truyền `nullptr` làm `itracefilter*` vào `trace_ray`.
-  - `trigger.h:46-60, 84-87`: `trace_t trace;` không zero-init; `trace_forward` không check `_engine_trace` và có thể return sớm để lại `trace.m_pEnt` rác.
-  - `misc.h:29-48`: `fake_ping` dùng `_globals->realtime` không null-check `_globals`.
-  - `utilities.h:24`: `is_visible` gọi `_engine_trace->trace_ray` không null-check `_engine_trace`.
-- **Hướng fix**: Truyền `itracefilter` hợp lệ, zero-init `trace_t trace = {};`, và thêm null-check `_engine_trace` / `_globals`.
-
-### `#16` [HIGH] Tràn mảng phím & thiếu null-check `d3d_render.h`
-- **Vị trí**: `obsidian/hooks/hooks.h:76-87`, `obsidian/core/settings.h:15-22`, `obsidian/hooks/d3d_render.h:137-149, 236, 341`
-- **Nguyên nhân**:
-  - `global::key[w_param]` và `bind_t::is()` không kiểm tra biên `0 <= key <= 0xFE`.
-  - `d3d::font::draw_w()` thiếu `if (!fonts[font_id]) return;`; `filled_box()` và `get_screen_size()` thiếu check `device`.
-- **Hướng fix**: Guard biên phím `0..0xFE` và null-check `device` / `fonts[font_id]`.
-
-### `#17` [MEDIUM] Vòng lặp vô hạn, ghi vùng read-only & exception không bắt
-- **Vị trí**: `obsidian/core/math_utils.h:21-28`, `obsidian/core/types.h:88-94`, `obsidian/core/local_cvars.h:121`
-- **Nguyên nhân**:
-  - `normalize_angle()` dùng `while` không check `std::isfinite` → treo game nếu gặp `NaN`/`Inf`.
-  - `upper_to_lower()` ghi vào string literal `""` (vùng nhớ read-only → crash nếu gọi).
-  - `cvar(x)` dùng `.at(x)` → throw `std::out_of_range` nếu `configs::on_inject()` chưa chạy / fail.
-- **Hướng fix**: Check `std::isfinite` và dùng `remainderf`; viết lại `upper_to_lower` trả `std::string`; bảo vệ `cvar(x)` hoặc init mặc định.
-
-### `#18` [HIGH] Offset/ID hardcode & bug `get_property` trong `offsets.h`
-- **Vị trí**: `obsidian/sdk/game_core.h:189`, `obsidian/sdk/game_defs.h:104-305`, `obsidian/core/offsets.h:71-103, 199`
-- **Nguyên nhân**:
-  - `CClientState` đang hardcode RVA `0x4777B8` (chỉ đúng duy nhất 1 bản build `engine.dll` v92).
-  - `class_ids` hardcode cứng và có 4 class bị trùng `= 0` (`CWeaponCubemap`, `CPropVehicleChoreoGeneric`, `CTeamTrainWatcher`, `CAI_BaseNPC`).
-  - `offsets::get_property()` không `return` ngay khi tìm thấy prop ở subtable mà cộng dồn vào `extraOffset`.
-  - `have_defuser = angles + sizeof(qangle)` đoán cứng thay vì quét Netvar `DT_CSPlayer` → `m_bHasDefuser`.
-- **Hướng fix**: Pattern-scan `CClientState` (có fallback kiểm tra), resolve `class_ids` động từ `client->get_all_classes()`, sửa `get_property` return ngay khi khớp, quét Netvar `m_bHasDefuser`.
+### 8. Thiếu kiểm tra `offset != 0`, null pointer & vtable hợp lệ
+- **File & chi tiết:**
+  - `obsidian/sdk/game_classes.h` (dòng 41–59, 122–131, 144–159, 175–186, 194–198, 206–214, 237–262, 383–386, 405–408, 416–419, 438–441, 461–478, 634–644, 667–689, 764–769): các hàm `set_flags`, `set_origin`, `set_velocity`, `set_angles`, `set_simulation_time` thiếu check `!this` / `!offsets::*` (nếu offset = `0` sẽ ghi đè vtable tại `this + 0x0`); `is_dormant()` (dòng 261) không check vtable của `IClientNetworkable`; `get_id()` / `get_render_bounds()` thiếu check `!this`/vtable trước inline-asm `CALL EDX`; một số getter của `cweapon` và C4 thiếu guard `offsets::* == 0`.
+  - `obsidian/core/utilities.h` (dòng 44–46): `get_grenade_kind()` (gọi trên entity `0..1024`) gọi virtual trên `IClientNetworkable` không check `*(void**)networkable`.
+  - `obsidian/features/backtrack.h` (dòng 10–11, 74, 80, 83, 89, 107–108, 113, 125, 159, 275) & `obsidian/models/model_manager.h` (dòng 143, 149): `time_to_ticks` chia cho `_globals->interval_per_tick` không check `_globals != nullptr` và `> 0.0f`; `crecord::set()`, `get_point()`, `is_visible()` thiếu check null cho `global::cmd/local/weapon`, `_ent_list`, `_engine`, `_engine_trace`.
+  - `obsidian/hooks/hooks.h` (dòng 1457, 1467–1495) & `obsidian/hooks/events.h` (dòng 63–64, 67, 72): không guard `local_id > 0` / `victim_id > 0` → `get_entity(0)` trả về `CWorld`, rồi gọi `victim->get_eye_pos()` đọc offset `CBasePlayer` trên `CWorld`; cũng khớp nhầm `attacker_id == local_id == 0`.
+  - `obsidian/hooks/hooks.h` (dòng 1053–1128): `saved_models` không clear khi đổi map/disconnect → tắt custom model ở map mới sẽ gọi `set_model_index_virtual()` bằng model index của map cũ.
+  - `obsidian/hooks/surface_draw.h` (dòng 18–23, 38–41, 78–100): `surf::prim::*` thiếu check `_surface != nullptr`; `surf::font::setup` không `return` khi `create_font() == 0`; `surf::font::size` không khởi tạo `wchar_t wstr[1024]` và bỏ qua kết quả `MultiByteToWideChar`.
+- **Hướng sửa:** Bổ sung null/offset/vtable guard ở từng điểm trên, clear `saved_models` khi đổi map, và `return` sớm nếu `victim_id <= 0` hoặc `_globals == nullptr || _globals->interval_per_tick <= 0.f`.
 
 ---
 
-## Nhóm 2 — Packet, Networking & Command Pipeline
+## P1 — Bug Logic Nặng (Tính năng hỏng hoặc sai lệch)
 
-### `#19` [CRITICAL] `global::sendpacket` không được truyền ra `bSendPacket` của engine
-- **Vị trí**: `obsidian/hooks/hooks.h:854-863`, `obsidian/features/misc.h:190-215, 350-388, 409`
-- **Nguyên nhân**: `create_move_hook` móc `IBaseClientDLL::CreateMove` (index `21`) và chỉ sửa biến nội bộ `global::sendpacket` mà **không ghi ra `bSendPacket` trên stack của `CL_Move`** (hoặc `CreateMove` wrapper). Ngoài ra `misc.h:409` gọi `lag()` khi `lag_factor > 0`, nhưng dòng `192` lại return ngay nếu `!fakelag_enabled`.
-- **Triệu chứng**: Fake Lag & Fake Duck **không hề choke packet trên mạng**, chỉ đếm giả trong RAM.
-- **Hướng fix**: Hook `CL_Move` hoặc `IClientMode::CreateMove` / lấy `bool* bSendPacket` từ stack frame caller để điều khiển choke thật (giới hạn `<= 14` ticks), đồng thời đồng bộ điều kiện `fakelag_enabled` / `lag_factor`.
+### 9. Backtrack selection mode 1, 2, 3 không bao giờ chọn được record
+- **File:** `obsidian/features/backtrack.h` (dòng 246, 302–336)
+- **Nguyên nhân:** `best_fov` khởi tạo là `9999.f` (dùng để tìm min ở mode 0). Mode 1 (Max Damage), 2 (Lethal First), 3 (Hitchance) tính `score` tối đa ~`4120` rồi so `if (score > best_fov)` (dòng 331) → luôn `false`. Dòng 325 còn truyền hitbox index `bid` (ví dụ `hitbox_head = 12`) vào `scale_damage_target(hitgroup, ...)` vốn nhận hitgroup `1..7`.
+- **Ảnh hưởng:** Cả 3 chế độ chọn backtrack 1, 2, 3 hoàn toàn vô hiệu.
+- **Hướng sửa:** Tách biến `best_score = -1.f` cho mode 1–3 và chuyển đổi hitbox → hitgroup trước khi gọi `scale_damage_target`.
 
-### `#20` [CRITICAL] Chuỗi `SendDatagram` / `fake_ping` có 4 lỗi mạng nghiêm trọng
-- **Vị trí**: `obsidian/hooks/hooks.h:593-612, 671-684`, `obsidian/features/misc.h:12-49`
-- **Nguyên nhân**:
-  1. Không xóa `misc::fake_ping::states` khi đổi map / reconnect → ghi `in_seq`/`in_rel` cũ lên `CNetChan` mới → rớt gói / văng server.
-  2. Vẫn sửa `m_nInSequenceNr` khi `datagram != nullptr` (phá luồng signon/fragment reliable).
-  3. Gọi `fake_ping::start()` trong `send_datagram_hook` (outgoing) thay vì theo dõi lúc `m_nInSequenceNr` thực sự tăng → đẩy trùng nhiều bản ghi cùng sequence.
-  4. Không phát hiện `m_NetChannel` đổi địa chỉ giữa chừng nếu `map_changed` chưa kịp bật.
-- **Hướng fix**: So sánh địa chỉ `netchannel_ptr` hiện tại với cũ, clear `states` khi đổi map/channel, bỏ qua khi `datagram != nullptr`, và chỉ push khi `m_nInSequenceNr > last_in_seq`.
+### 10. Biến `static` lưu `global::curtime` không reset khi đổi map (đứng tính năng)
+- **File:**
+  - `obsidian/features/ragebot.h` (dòng 274–283 — `next_scope_time`)
+  - `obsidian/features/legit_aimbot.h` (dòng 310–319 `flash_end_time`, 403–409 `next_legit_scope`, 414–422 `reaction_started`)
+  - `obsidian/features/trigger.h` (dòng 96–103 — `next_scope`)
+  - `obsidian/features/esp.h` (dòng 1466–1475 — `flash_start[65]`)
+  - `obsidian/features/backtrack.h` (dòng 107 — `(tick_count - this->tick) <= (ticks + 1)` thiếu `abs()`)
+- **Nguyên nhân:** `global::curtime` reset về ~0 khi đổi map nhưng biến `static` vẫn giữ timestamp của map cũ (ví dụ `1200.0f`). Ở `backtrack.h:107`, thiếu `abs()` khiến record cũ có `this->tick > tick_count` vẫn được coi là hợp lệ.
+- **Ảnh hưởng:** Autoscope, legit aimbot khi bị flash/reaction, triggerbot sniper đứng hẳn sau khi đổi map; cờ `"BLIND"` kẹt trên ESP; backtrack nhận record lỗi thời.
+- **Hướng sửa:** Reset các biến `static` khi `global::map_changed` hoặc phát hiện `curtime < last_time`; kiểm tra `delta >= 0 && delta <= ticks + 1` trong `crecord::is_valid()`.
 
-### `#21` [HIGH] `global::realtime` đóng băng khi đứng yên / bật `m_rawinput 1` & kẹt phím alt-tab
-- **Vị trí**: `obsidian/hooks/hooks.h:32, 55-87`
-- **Nguyên nhân**: `global::realtime` chỉ cập nhật trong `wndproc_hook`; không xử lý `WM_KILLFOCUS`.
-- **Triệu chứng**: Không lắc chuột hoặc dùng Raw Input → đứng hình toàn bộ **Trail, Bullet Tracers, Damage Indicators, Kill Effects, Screen Hit Pulse, Hitmarker, 3D Halo/Wings/Magic Circle, và timer `0.2s` của Legit RCS**. Alt-tab khi đang giữ phím làm kẹt `global::key[] = true`.
-- **Hướng fix**: Cập nhật `global::realtime` mỗi frame trong `endscene_hook` / `create_move_hook` và clear `global::key[]` khi nhận `WM_KILLFOCUS`.
+### 11. Ragebot cộng tiên đoán vận tốc chồng lên lag-comp (`tick_count`)
+- **File:** `obsidian/features/ragebot.h` (dòng 678–693, 706–718)
+- **Nguyên nhân:** `magic_bullet()` đẩy `best_target_pos` về phía trước theo `vel * clamp(lat + lerp, 0, 0.25)` đồng thời gán `cmd->tick_count` về `best_target_tick` (backtrack) hoặc `sim_time + lerp`.
+- **Ảnh hưởng:** Server lag-comp đã tua ngược hitbox về đúng vị trí tại tick đó; cộng thêm extrapolation làm lệch tâm tới ~62 unit phía trước địch đang chạy / backtracked.
+- **Hướng sửa:** Bỏ velocity extrapolation khi gửi `tick_count` có lag compensation (hoặc chỉ dùng extrapolation khi không rewind `tick_count`).
 
-### `#22` [HIGH] Chữ ký `global::lock_cursor` dễ trượt → khóa im toàn bộ Legit & Misc
-- **Vị trí**: `obsidian/sdk/game_core.h:162-171`, `obsidian/features/legit.h:10`, `obsidian/features/misc.h:414`
-- **Nguyên nhân**: Nếu pattern `lock_cursor_pat` không khớp trên bản `vguimatsurface.dll` khác, `global::lock_cursor == nullptr`.
-- **Triệu chứng**: Legitbot, Backtrack, Triggerbot im hoàn toàn mà không có cảnh báo.
-- **Hướng fix**: Fallback sang `!Menu::show_menu` khi `global::lock_cursor == nullptr`.
-
-### `#23` [HIGH] Xung đột `tick_count` & thiếu hook overload `IEngineSound::EmitSound` index `5`
-- **Vị trí**: `obsidian/hooks/hooks.h:817-833, 1114-1160, 1274`, `obsidian/features/misc.h:426-429`
-- **Nguyên nhân**:
-  - `backtrack::end()` set `cmd->tick_count` (`L817`), sau đó `misc::run()` có thể `+= 200` (`L826`), rồi `magic_bullet()` lại ghi đè (`L832`).
-  - `IEngineSoundClient003` có 2 overload `EmitSound`: index `4` (`float flAttenuation`) và index `5` (`soundlevel_t iSoundlevel`). Code chỉ hook index `4`.
-- **Triệu chứng**: Lệch `tick_count` khi dùng chung tính năng; Sound ESP / Footstep Rings bỏ sót nhiều tiếng bước chân / tiếng súng.
-- **Hướng fix**: Tách thứ tự ưu tiên ghi `tick_count` (shot > airstuck), và hook thêm `EmitSound` overload index `5`.
+### 12. Legit Aimbot kẹp FOV sai, double-smooth & hỏng `aim_usage`
+- **File:** `obsidian/features/legit_aimbot.h` (dòng 262, 505–506, 546–553)
+- **Nguyên nhân:**
+  - Dòng 548 kiểm tra lại `if (fov > cur_fov_limit) return;` bằng `sets->legit.aim.fov` thô, đè mất `effective_fov(entity)` đã pass ở dòng 452 (làm hỏng dynamic/distance/per-weapon FOV).
+  - Dòng 549–553 nhân `delta` với `other_smooth` sau khi dòng 505–506 đã nhân với `get_smooth()` (smooth 2 lần khi spray).
+  - `should_aim()` (dòng 262) luôn yêu cầu `IN_ATTACK` (trừ khi `ragemode` + `autoshoot`), làm hỏng mode `Always` (`0`) và `On Key Hold` (`1` bằng RMB).
+- **Hướng sửa:** Tái dùng `effective_fov` ở dòng 548; chọn 1 mức smooth trước khi chia `delta`; bỏ ràng buộc `IN_ATTACK` cho mode `Always` / `On Key Hold`.
 
 ---
 
-## Nhóm 3 — Combat (Silent Aim / Ragebot / Legitbot / Backtrack / Trigger / Knife)
+## P2 — Bug Vừa, Config & UI
 
-### `#24` [CRITICAL] Silent Aim + Auto Fire lúc bắn lúc không (check `can_shoot` & kẹt `AutoScope`)
-- **Vị trí**: `obsidian/features/ragebot.h:55-63, 215-219`
-- **Nguyên nhân**:
-  - `can_shoot()` chỉ check `next_primary_attack <= curtime`, thiếu check `local->m_flNextAttack <= curtime` và `!weapon->m_bInReload` → snap và bấm `IN_ATTACK` vào tick server từ chối.
-  - `autoscope` thấy `!is_scoped()` liền spam `IN_ATTACK2` mỗi tick; do ping mạng nên 2–5 tick sau `m_bIsScoped` vẫn `false` → zoom 2x / unscope qua lại liên tục, không chịu bắn.
-- **Hướng fix**: Quét thêm Netvar `m_flNextAttack`, `m_bInReload` vào `can_shoot()`; thêm cooldown (`next_scope_time`) cho `autoscope` (chờ ~0.25s–0.3s sau mỗi lần gửi `IN_ATTACK2`).
+### 13. `get_predicted_accuracy` gọi `update_acc_penalty()` 2 lần mỗi tick
+- **File:** `obsidian/core/utilities.h` (dòng 195–220)
+- **Nguyên nhân:** `UpdateAccuracyPenalty()` làm thay đổi/decay trực tiếp `m_fAccuracyPenalty`. Gọi lần 1 với velocity/flags dự đoán (dòng 210) và lần 2 sau khi restore (dòng 218) khiến penalty bị decay kép và lệch dần mỗi tick.
+- **Hướng sửa:** Backup & restore lại giá trị `m_fAccuracyPenalty` gốc thay vì gọi `update_acc_penalty()` lần 2.
 
-### `#25` [CRITICAL] `SetupBones` fail, bone ID cứng `14` & lỗi `is_visible()`
-- **Vị trí**: `obsidian/features/ragebot.h:248-290`, `obsidian/core/utilities.h:6-27`
-- **Nguyên nhân**:
-  - `SetupBones` hay trả `false` khi địch bị khuất / ngoài frustum → bỏ qua địch dù bật Autowall.
-  - `hitbox_head = 14` là bone index cứng (không đọc `mstudiobbox_t`) → model T/CT/custom có bảng xương khác nhau → điểm aim lệch khỏi đầu/ngực.
-  - `is_visible()` dùng `trace.fraction >= 0.98f` → nhận nhầm điểm multipoint lơ lửng sát đầu là "thấy" (bắn trượt ra không khí); đồng thời chặn kính mỏng / hàng rào / đồng đội che góc hẹp khi tắt Autowall.
-- **Hướng fix**: Đọc hitbox từ `studiohdr_t` / `mstudiohitboxset_t` (`mstudiobbox_t`) để lấy đúng tâm & multipoint theo từng model; bỏ điều kiện `fraction >= 0.98f` bừa bãi cho multipoint hoặc kiểm tra `tr.m_pEnt == entity || tr.fraction == 1.0f`.
+### 14. `offsets::get_offset` fallback quét toàn bộ `RecvTable`
+- **File:** `obsidian/core/offsets.h` (dòng 129–137)
+- **Nguyên nhân:** Khi không tìm thấy netvar trong bảng yêu cầu, code quét mọi `RecvTable` khác và trả về thuộc tính trùng tên đầu tiên (ví dụ `DT_WeaponUSP` lấy nhầm offset từ `DT_WeaponM4A1`).
+- **Ảnh hưởng:** Âm thầm map sai offset → đọc/ghi nhầm dữ liệu.
+- **Hướng sửa:** Bỏ global fallback mù hoặc giới hạn theo chuỗi class kế thừa đúng.
 
-### `#26` [HIGH] No-Spread sai công thức CS:S v92, thiếu `update_acc_penalty()` & Engine Prediction
-- **Vị trí**: `obsidian/features/ragebot.h:164-186`
-- **Nguyên nhân**:
-  - Đang dùng công thức CS:S v34 (`RandomFloat(-0.5f, 0.5f) + RandomFloat(-0.5f, 0.5f)` nhân `spread + cone`). CS:S OrangeBox / v92 đã đổi sang phân bố cực (polar circle, 4 lần `RandomFloat(0, 1)` / `RandomFloat(0, 2*PI)` tách riêng `GetInaccuracy` và `GetWeaponSpread`).
-  - Không gọi `pWeapon->update_acc_penalty()` trước khi đọc `spread`/`cone`.
-  - Thiếu Engine Prediction (`SetupMove` / `ProcessMovement` / `FinishMove`) → `eye_pos`, `punch`, `flags`, `inacc`, `curtime` trễ 1 tick.
-  - Bù spread xấp xỉ bậc 1, bỏ qua roll khi pitch lớn.
-- **Hướng fix**: Gọi `update_acc_penalty()`, triển khai đúng công thức polar spread CS:S v92 và dựng Engine Prediction cơ bản.
+### 15. Fake Duck camera bỏ qua keybind trong `override_view_hook`
+- **File:** `obsidian/hooks/hooks.h` (dòng 1273–1276)
+- **Nguyên nhân:** Chỉ check `if (sets->misc.fake_duck)` mà không check `sets->misc.fake_duck_bind.is() == bind_true`.
+- **Ảnh hưởng:** Bật toggle Fake Duck là ngồi bình thường camera vẫn bị nâng cứng lên `+64.0f`.
+- **Hướng sửa:** Thêm điều kiện `&& sets->misc.fake_duck_bind.is() == bind_true`.
 
-### `#27` [HIGH] Tự bật No-Recoil / No-Spread khi Rage TẮT & trừ recoil 2 lần
-- **Vị trí**: `obsidian/hooks/hooks.h:839-842`, `obsidian/core/settings.h:149-150`
-- **Nguyên nhân**: `sets->rage.no_recoil` và `no_spread` mặc định `true`, còn điều kiện ở `hooks.h:839` **không check `sets->rage.enabled`**.
-- **Triệu chứng**: Tắt tab Rage vẫn bị kéo `viewangles`; khi bật Legit Aimbot thì bị trừ recoil ở `legit::aimbot::end()` (`L817`) rồi lại bị `standalone_rcs()` (`L841`) trừ thêm `punch * 2.0f` nữa → đạn cắm xuống đất.
-- **Hướng fix**: Chỉ chạy `rage::standalone_rcs()` khi `(sets->rage.enabled && (sets->rage.no_recoil || sets->rage.no_spread)) || sets->misc.norecoil || sets->legit.aim.standalone_rcs` và tránh cộng dồn khi Legit đã trừ RCS.
+### 16. `events::hitmarker::on_fire_event` ghi đè `health_left` từ người chơi khác
+- **File:** `obsidian/hooks/events.h` (dòng 53, 72)
+- **Nguyên nhân:** Gán `health_left = event->get_int("health");` (dòng 53) trước khi kiểm tra `attacker == global::local_id` (dòng 72).
+- **Ảnh hưởng:** Mọi event `player_hurt` trên server đều làm sai chữ `"left X hp"` của hitmarker local.
+- **Hướng sửa:** Chuyển dòng gán `health_left` vào sau kiểm tra `attacker == global::local_id`.
 
-### `#28` [HIGH] `autowall.h` nhân `fRangeModifier` 2 lần & `ClipTraceToPlayers` vô tác dụng
-- **Vị trí**: `obsidian/features/autowall.h:128-222`
-- **Nguyên nhân**:
-  - `powf(wiWeaponInfo.fRangeModifier, ...)` bị nhân ở cả vòng xuyên tường (`L166`) lẫn lúc thoát vòng (`L156`) → hụt damage nghiêm trọng.
-  - `ClipTraceToPlayers` truyền `ctracefilternoplayer` (vốn bỏ qua toàn bộ player).
-  - Dùng `entity->is_player()` bị sai vtable (xem `#05`).
-- **Hướng fix**: Chỉ nhân `fRangeModifier` trên phần khoảng cách tăng thêm (`deltaDist`), dùng filter hợp lệ cho `ClipTraceToPlayers`, và sửa `is_player()`.
+### 17. `hand_chams` làm dính flag `WIREFRAME/FLAT` sang Weapon Chams + lỗi so sánh con trỏ
+- **File:** `obsidian/models/model_manager.h` (dòng 58–61, 456–465)
+- **Nguyên nhân:**
+  - `hand_chams` sửa `MATERIAL_VAR_WIREFRAME` / `MATERIAL_VAR_FLAT` trên material dùng chung `chams::materials[0][0][1]`, nhưng `models::end()` chỉ reset trên `model_material[0]`, làm dính flag sang weapon chams.
+  - Dòng 60 trong `apply_chams` so sánh 2 con trỏ stack `model_color != fcolor` (luôn `true`) thay vì so sánh từng kênh RGB.
+- **Hướng sửa:** Reset đủ flag sau khi vẽ hand chams (hoặc tách material riêng) và so sánh `fabs(model_color[i] - fcolor[i]) > ...`.
 
-### `#29` [HIGH] Ragebot bỏ qua Hitbox filter, `hitchance`, `silent` & không có Double Tap
-- **Vị trí**: `obsidian/features/ragebot.h:199, 258-290, 344-361`, `obsidian/ui/menu.cpp:1221-1227`
-- **Nguyên nhân**:
-  - Không kiểm tra `rage.hitbox[0]` (Head) → tắt Head vẫn bắn Head.
-  - `hitbox[3]` (Arms) và `hitbox[4]` (Legs) không có code thêm ứng viên.
-  - `Chest` (`[1]`) và `Stomach` (`[2]`) gom chung bằng `||`.
-  - `magic_bullet` bỏ qua `sets->rage.hitchance` và `sets->rage.silent` (luôn silent).
-  - Label UI `"Magic Bullet / Double Tap"` chỉ nối vào `sets->rage.magic_bullet`, không có tickbase shift Double Tap thật.
-- **Hướng fix**: Tách riêng từng filter hitbox, thêm tính `hitchance` bằng seed sampling, tôn trọng `rage.silent` (`set_viewangles` khi tắt silent), và sửa label UI đúng tính năng.
+### 18. Autowall, Grenade Trajectory, Nightmode & Config trùng key
+- **Autowall (`obsidian/features/autowall.h`, dòng 168–172, 203–242):** Bước march thoát tường (`step 6..128`) có thể vượt quá `vEnd` khi địch đứng sát tường mỏng khiến `(fRange - fSumDist)` âm; nhánh trúng trực tiếp (`trace.m_pEnt == pTarget`) bỏ qua `fRangeModifier` falloff đoạn cuối.
+- **Grenade Trajectory (`obsidian/features/esp.h`, dòng 1003–1012):** Khi `tr.fraction < 1.0f`, dòng 1011 gán `next = tr.endpos` mà không `break` hoặc phản xạ `vel` → quỹ đạo vẽ xuyên thẳng qua tường.
+- **Nightmode (`obsidian/features/misc.h`, dòng 327–338):** Khi bật `nightmode`, dòng 330 gọi `material->alpha_modulate(1.0f)`, ghi đè mất độ trong suốt của `sets->visuals.asus_walls`.
+- **Config Manager (`obsidian/core/config_manager.h`, dòng 217, 354):** `sets->misc.antismac` đăng ký trùng thành `"antismac"` và `"antismac_dup"`; khi load `.ini`, giá trị `"antismac_dup"` âm thầm ghi đè `"antismac"`.
 
-### `#30` [MEDIUM] Anti-Aim thiếu guard trạng thái & nút UI nối sai biến
-- **Vị trí**: `obsidian/features/ragebot.h:379-425`, `obsidian/ui/menu.cpp:1241`
-- **Nguyên nhân**:
-  - Không check `MOVETYPE_LADDER`, `MOVETYPE_NOCLIP`, `IN_USE`, hoặc đang cầm lựu đạn → hỏng leo thang, gỡ bomb, ném nade.
-  - Nút `"Enable Anti-Aim / Spinbot"` nối vào `&sets->rage.spinbot` thay vì `&sets->rage.anti_aim`.
-- **Hướng fix**: Thêm guard movetype/`IN_USE`/grenade và gắn master switch đúng vào `sets->rage.anti_aim`.
-
-### `#31` [HIGH] Backtrack lưu sai `tick`, bỏ qua ping mạng & clear thiếu tick
-- **Vị trí**: `obsidian/features/backtrack.h:29-55, 245`, `obsidian/hooks/hooks.h:240-242`
-- **Nguyên nhân**:
-  - Lưu `this->tick = global::cmd->tick_count` thay vì `TIME_TO_TICKS(entity->get_simulation_time() + lerp)`.
-  - Dòng `37`: `if (origin.IsZero() || angles.IsZero())` loại nhầm record khi địch nhìn hướng `(0, 0, 0)`.
-  - Dòng `51`: gọi `SetupBones` lần 2 thừa trong constructor `crecord`.
-  - Dòng `245`: chỉ check `fabs(sim_time - record->sim_time) < 0.2f` mà không trừ `INetChannelInfo::GetLatency`.
-  - `hooks.h:240-242`: đổi map chỉ clear 10/14 tick.
-- **Hướng fix**: Lưu tick theo `sim_time + lerp`, bỏ check `angles.IsZero()`, truyền sẵn `hitbox_matrix`, tính `delta_time` có latency, và gọi `legit::backtrack::clear_all()`.
-
-### `#32` [HIGH] Vòng lặp player lệch index & `autopistol` chết khi tắt Legit
-- **Vị trí**: `obsidian/hooks/hooks.h:749-755`, `obsidian/features/misc.h:98`
-- **Nguyên nhân**:
-  - `for (int id = 0; id < _engine->get_max_clients(); id++)` duyệt từ `0` (worldspawn) tới `max_clients - 1`, bỏ sót player cuối (`id == max_clients`).
-  - `server::local.type` chỉ được cập nhật bên trong `if` của Legit/ESP (`L749-751`) → tắt Legit thì `type` kẹt `0` (`weap_misc`) nên `autopistol()` không bao giờ hoạt động.
-- **Hướng fix**: Sửa vòng lặp thành `1 <= id <= max_clients` và cập nhật `server::local.type` vô điều kiện mỗi tick trong `CreateMove`.
-
-### `#33` [HIGH] Loạt lỗi trong Legit Aimbot (`kill_delay`, `disable_flashed`, `smooth`, `sensitivity`)
-- **Vị trí**: `obsidian/features/legit_aimbot.h:12, 202, 217-220, 230, 416`, `obsidian/hooks/events.h:67`, `obsidian/ui/menu.cpp:1297-1299`
-- **Nguyên nhân**:
-  - `kill_delay` gán bằng `global::curtime + ...` nhưng `should_aim()` lại so với `global::realtime`.
-  - `disable_flashed` kiểm tra `m_flFlashDuration > 0.0f` — trong CS:S field này không tự đếm về `0` → dính 1 quả flash là khóa chết Legit Aimbot tới hết round.
-  - Slider `Smooth Amount` (`0..100`) và `FOV Humanize` (`0..5`) chỉ sửa `[0]`; `[1]` (trục Y) kẹt mặc định. Công thức `1.f - smooth * 0.0199f` chạm `0.0f` khi kéo > `50.25` → aim đứng im.
-  - `sensitivity` hardcode `3.4f` thay vì đọc cvar `sensitivity` thật.
-  - Không có ưu tiên khi bật song song Legit + Rage.
-- **Hướng fix**: Đồng nhất `curtime`, theo dõi mốc thời gian hết flash (`flash_end_time`), đồng bộ slider `smooth`/`humanize` (sửa công thức mượt), đọc cvar `sensitivity`, và cho Rage ưu tiên nếu cả 2 bật.
-
-### `#34` [MEDIUM] Loạt lỗi trong Triggerbot
-- **Vị trí**: `obsidian/features/trigger.h:20-43, 80-105`, `obsidian/hooks/hooks.h:749`
-- **Nguyên nhân**:
-  - Điều kiện gọi `legit::start()/end()` ở `hooks.h:749` thiếu `sets->legit.trigger._enabled`.
-  - Kiểm tra `trace.hitbox` theo ID cứng thay vì `trace.hitgroup` (`1..7`) → sai trên model khác / custom model.
-  - Không kiểm tra `clip1 > 0` hay lựu đạn / C4.
-  - `timer` không reset lại sau khi bắn xong.
-- **Hướng fix**: Thêm `sets->legit.trigger._enabled` vào `hooks.h:749`, chuyển sang `trace.hitgroup`, check vũ khí/đạn, và reset `timer` sau mỗi phát.
-
-### `#35` [MEDIUM] Knifebot chém hụt sớm & thiếu backstab
-- **Vị trí**: `obsidian/features/knifebot.h:58-95`
-- **Nguyên nhân**:
-  - Tầm dao thật trong CS:S là **48u (slash) / 32u (stab)**, code đang dùng `75.0f` / `65.0f` → vung dao vào không khí sớm, dính cooldown lúc áp sát.
-  - Không tính góc sau lưng (backstab 1 hit 195 dmg).
-  - Hardcode `body = origin + 35` lệch khi địch đang ngồi.
-- **Hướng fix**: Dùng tầm đúng (`48u`/`32u` theo ray hull trace), tính dot-product hướng nhìn để ưu tiên `IN_ATTACK2` khi sau lưng, và dùng tâm hitbox ngực/bụng thật.
-
-### `#56` [HIGH] Spinbot không hiển thị trên Thirdperson local, lỗi `Spin Speed` & bổ sung 2 mode xoay
-- **Vị trí**: `obsidian/hooks/hooks.h:921-946`, `obsidian/models/model_manager.h:374, 406-434`, `obsidian/features/ragebot.h:398-425`, `obsidian/ui/menu.cpp:1254, 3527`
-- **Nguyên nhân (Thirdperson không thấy quay dù bạn bè thấy)**:
-  - `frame_stage_notify_hook` (`hooks.h:921-946`) ghi `global::last_sent_angles` vào `m_angEyeAngles[0]` (`offsets::angles`) và `m_angRotation` (`offsets::rotation`) sau `o_frame_stage_notify`. Trong CS:S, local player Thirdperson (`CCSPlayerAnimState` / `GetRenderAngles`) đọc góc từ `CPlayerState::v_angle` (`DT_BasePlayer` → `deadflag + 0x4`) và engine ghi đè lại `m_angRotation` trước khi render.
-  - Nhánh fallback xoay 128 bone ở `models::run` (`model_manager.h:406-434`) yêu cầu `p_custom_bone_to_world != nullptr`, nhưng `DrawModelExecute` của CS:S khi vẽ player bình thường truyền `nullptr` (dùng bone cache nội bộ), nên nhánh này gần như không bao giờ chạy (và bị return sớm nếu `sets->visuals.enabled == false` ở dòng `374`).
-  - Dòng `hooks.h:926` phụ thuộc `sets->visuals.thirdperson`, không chạy nếu bật thirdperson qua console.
-- **Nguyên nhân (`Spin Speed` không tăng tốc)**:
-  - `ragebot.h:407-411` cộng thẳng `spin_angle += speed;` mỗi tick `CreateMove` (66Hz) thay vì nhân `interval_per_tick`, trong khi `menu.cpp:1254` ghi nhầm đơn vị `"%.0f deg/s"` (`1..100`) còn NL v4 (`menu.cpp:3527`) ghi `"%.0f deg/t"` (`5..60`). Mức mặc định `25` đã là `1650°/giây`.
-  - Kéo cao hơn (`30–100°/tick`) gặp trần tốc độ quay thân/chân (`m_flCurrentFeetYaw`) của `CCSPlayerAnimState` trên máy bạn bè, đồng thời dính stroboscopic aliasing với tickrate 66Hz / `cl_updaterate` (ví dụ `60°`/`90°` chỉ lặp 6 hoặc 4 hướng cố định).
-  - Nhánh `if (sets->rage.yaw_aa == 1)` (`Backwards`) chạy trước `else if (sets->rage.yaw_aa == 2 || sets->rage.spinbot)` → chọn `Backwards` sẽ đè tắt `Spinbot`.
-- **Hướng fix & Yêu cầu mở rộng 2 mode xoay**:
-  - Sửa Thirdperson local visual: ghi `global::last_sent_angles` vào `CPlayerState::v_angle` (`deadflag + 0x4`) ở `FRAME_RENDER_START` trước khi cập nhật animation/render và bỏ đoạn xoay in-place `p_custom_bone_to_world` (liên quan `#11`, `#39`).
-  - Tách Anti-Aim Spin thành 2 mode rõ ràng:
-    1. **Robotic / Stepped Spin (xoay khựng từng đoạn như robot)**: giữ góc cố định khoảng 8–12 tick (~120–180ms, dài hơn `cl_interp` để bạn bè thấy rõ nhịp khựng thay vì bị nội suy mượt) rồi nhảy dứt khoát từng nấc góc cố định (`45°`/`90°`) hết vòng 360°.
-    2. **Max-Speed Spin (quay max speed liên tục)**: cộng góc mỗi tick với bước góc lớn không là ước của 360° (tránh `60°`/`90°`/`120°`/`180°` để tránh aliasing đứng hình) nhằm đạt tốc độ quay mượt tối đa theo trần animation của CS:S.
-  - Sửa ưu tiên `yaw_aa` vs `spinbot` và thống nhất đơn vị slider giữa các layout menu.
+### 19. Lỗi bố cục & bind thừa trong Neverlose v4 UI (`obsidian/ui/menu.cpp`)
+- Card **`ANTI-AIM`** khai báo `7` dòng (`NLBeginCard(..., 7)`) nhưng chỉ vẽ `6` dòng → dư 1 hàng trống phía dưới.
+- `NLG_Rage_AADisable` đã seed trong `nl_binds_seeded` (panel `Binds`) nhưng chưa có nút/gear popup tương ứng trên UI để gán phím.
 
 ---
 
-## Nhóm 4 — Movement & Misc
+# Phần 2 — Lỗi Sai Công Dụng, Wiring UI ↔ In-Game & Thiếu Lưu Config (#20–#40)
 
-### `#36` [HIGH] `get_movetype()` đọc 4 byte thay vì 1 byte & AutoJump kẹt dưới nước
-- **Vị trí**: `obsidian/sdk/game_classes.h:110-113`, `obsidian/core/offsets.h:36`, `obsidian/features/misc.h:135-178`
-- **Nguyên nhân**: `m_MoveType` trong Source Engine là `uint8_t` (1 byte), đọc `*(int*)` dính thêm 3 byte kế bên (và hardcode offset `0x178`) → guard `movetype == 9` (ladder) / `8` (noclip) luôn sai. `autojump()` không check `FL_INWATER`.
-- **Triệu chứng**: AutoJump / AutoStrafer phá leo thang & noclip; không bơi nổi lên mặt nước khi giữ Space.
-- **Hướng fix**: Đổi `get_movetype()` sang `*(uint8_t*)((dword)this + offsets::move_type)` (có thể đọc Netvar `m_nRenderMode + 1` / pattern), thêm guard `FL_INWATER` và `FL_WATERJUMP`.
+### 20. 8 tùy chọn Visual của Neverlose v4 chỉ chạy ở Preview, không có tác dụng in-game & không lưu config
+- **File:** `obsidian/ui/menu.cpp` (dòng 2890–2899, 5036–5037, 5061–5062, 5105–5106, 5127, 5135)
+- **Nguyên nhân:** `nl_esp_box_style`, `nl_esp_box_fill`, `nl_esp_ammo_bar` (không nối `sets->visuals.esp_bar[2]`), `nl_esp_wpn_icon`, `nl_chams_glow`, `nl_wpn_chams` (không nối `sets->visuals.other_chams[0]`), `nl_wings_style`, `nl_circle_style` đều là biến `static` nội bộ trong `menu.cpp`.
+- **Ảnh hưởng:** Chỉnh trong menu chỉ đổi hình minh họa preview; vào game `esp.h` và `model_manager.h` không hề đọc các tùy chọn này.
+- **Hướng sửa:** Chuyển toàn bộ sang `sets->visuals.*`, đăng ký vào `config_manager.h`, và đọc thật trong `esp.h` / `model_manager.h`.
 
-### `#37` [MEDIUM] AutoStrafer giật tick đầu khi nhảy & `fix_movement` lệch góc chéo
-- **Vị trí**: `obsidian/features/misc.h:145-156`, `obsidian/features/ragebot.h:109-110`
-- **Nguyên nhân**:
-  - `misc::autostrafer()` chỉ cập nhật `static float old_yaw` khi đang trên không → tick đầu tiên ngay lúc rời đất tính `yaw_delta` với `old_yaw` của lần nhảy trước.
-  - `rage::fix_movement()` clamp từng trục `forwardmove`/`sidemove` riêng lẻ ở `±450` thay vì scale đều vector → lệch hướng khi đi chéo 45° kèm góc quay lớn.
-- **Hướng fix**: Cập nhật `old_yaw` cả khi `FL_ONGROUND`; scale đồng đều `(forwardmove, sidemove)` nếu max component > `450`.
+### 21. Chams mode `3..10` trên menu bị lệch hoàn toàn với in-game (`model_manager.h`)
+- **File:** `obsidian/ui/menu.cpp` (dòng 1188, 2896, 5077, 5087, 5096–5101) vs `obsidian/models/model_manager.h` (dòng 99–116)
+- **Nguyên nhân:** Menu có 10 mode (`1: Flat Matte` .. `10: 24K Gold`), nhưng `model_manager.h` chỉ xử lý `1` (Flat), `2` (Shine), `3` (Wireframe).
+- **Ảnh hưởng:** Chọn `3: Glow Rim` vào game lại ra **Wireframe**; chọn `8: Wireframe Mesh` và `4..7, 9..10` đều rơi về solid thường. Neverlose v4 đặt mặc định `nl_last_chams = 4` (chưa implement in-game).
+- **Hướng sửa:** Đồng bộ enum mode giữa menu và `model_manager.h` hoặc tạo material tương ứng cho từng mode.
 
-### `#38` [MEDIUM] SlowWalk / FakeDuck thiếu phím giữ & `misc.antismac` lệch `cvar(antismac)`
-- **Vị trí**: `obsidian/features/misc.h:335-388`, `obsidian/ui/menu.cpp:1665`, `obsidian/features/backtrack.h:221`, `obsidian/features/legit_aimbot.h:354`, `obsidian/features/trigger.h:98`
-- **Nguyên nhân**:
-  - SlowWalk và FakeDuck không có bind phím giữ → bật lên là ép đi chậm / nhấp nhô 100% thời gian.
-  - Menu toggle `sets->misc.antismac`, nhưng các feature lại kiểm tra `cvar(antismac).value` (luôn là `0`).
-- **Hướng fix**: Thêm bind hold key cho SlowWalk/FakeDuck (mặc định e.g. `VK_SHIFT` / `VK_LCONTROL` tùy chọn), và đồng nhất dùng `sets->misc.antismac`.
+### 22. Head Item `6..8` (`Samurai Kabuto`, `Kitsune Mask`, `Cyber Visor`) chết in-game — mà mặc định lại là `6`
+- **File:** `obsidian/ui/menu.cpp` (dòng 2897, 5078, 5088–5089, 5113–5118) vs `obsidian/features/esp.h` (dòng 1187–1268)
+- **Nguyên nhân:** `esp.h` chỉ vẽ `acc_mode == 1..5`; mode `6, 7, 8` chưa có nhánh xử lý in-game.
+- **Ảnh hưởng:** Vì `nl_last_head_acc = 6`, bật công tắc **Head Item** trong Neverlose v4 sẽ **không hiện gì trong game** cho tới khi đổi về `1..5`.
+- **Hướng sửa:** Bổ sung vẽ mode `6..8` trong `esp.h` và/hoặc đổi mặc định về `1..5`.
 
----
+### 23. `sets->visuals.chams_ignore_local` (`Ignore Local`) bị ngược logic boolean
+- **File:** `obsidian/ui/menu.cpp` (dòng 1192, 5108) vs `obsidian/models/model_manager.h` (dòng 447)
+- **Nguyên nhân:** Dòng 447 kiểm tra `if (is_player && sets->visuals.chams > 0 && (!is_local || sets->visuals.chams_ignore_local))`.
+- **Ảnh hưởng:** **Bật** `Ignore Local` (`true`) lại **áp Chams lên bản thân**; **tắt** (`false`) mới bỏ qua bản thân.
+- **Hướng sửa:** Đổi thành `(!is_local || !sets->visuals.chams_ignore_local)`.
 
-## Nhóm 5 — Visuals, Thirdperson, ESP, Chams, Models, DX9 & Fonts
+### 24. ~40 Keybind gear popup Neverlose v4 chỉ để trưng, thiếu popup `NLG_Msc_AutoPeek`, và Keybinds HUD tắt khi đóng menu
+- **File:** `obsidian/ui/menu.cpp` (dòng 2038–2086, 4368–4376, 4817–5337, 5294, 5561), `obsidian/hooks/hooks.h` (dòng 451)
+- **Nguyên nhân:**
+  - Chỉ 9 bind được seed nối `bind_t*`; ~40 gear popup còn lại ghi vào `NLBindEntry::local` không có code nào poll.
+  - Dòng 5294 (`NLG_Msc_AutoPeek`) thiếu `NLBeginGearPopup("NLG_Msc_AutoPeek", ...)` nên bấm nút bánh răng không mở gì.
+  - `nl_show_binds_hud` nằm trong `Menu::Render()`, nhưng `hooks.h:451` chỉ gọi khi `Menu::show_menu || sets->menu.opened`.
+- **Ảnh hưởng:** Đóng menu là Keybinds HUD biến mất; ~40 keybind không có tác dụng trong game.
+- **Hướng sửa:** Nối các bind thật với `bind_t*`, thêm popup `NLG_Msc_AutoPeek`, và tách vẽ Keybinds HUD ra ngoài điều kiện `show_menu`.
 
-### `#39` [CRITICAL] Thirdperson không hoạt động khi chơi Coop / Server bạn bè (`sv_cheats 0`)
-- **Vị trí**: `obsidian/hooks/hooks.h:976-1081`, `obsidian/sdk/interfaces.h:451-465`
-- **Nguyên nhân**:
-  1. Engine CS:S (`CAM_ToThirdPerson` / `CAM_Think`) kiểm tra **giá trị `sv_cheats->m_nValue == 1`**, không chỉ cờ `FCVAR_CHEAT`. Trên server bạn bè `sv_cheats` vẫn là `0` → lệnh `"thirdperson"` bị từ chối.
-  2. Code đã khai báo `cinput::m_fCameraInThirdPerson()` (`+0xAD`) và `m_vecCameraOffset()` (`+0xB0`) nhưng **chưa bao giờ gọi** → `ShouldDrawLocalPlayer` trả `false` (tàng hình thân mình).
-  3. `static bool prev_tp_state = false;` không reset khi chết / respawn / đổi map.
-- **Hướng fix**: Capture offset `m_fCameraInThirdPerson` từ `CInput::CAM_IsThirdPerson` (vtable idx `31`), set trực tiếp `m_fCameraInThirdPerson` & `m_vecCameraOffset` trong `OverrideView` (spoof local `sv_cheats` chỉ ở client hoặc dùng camera offset trực tiếp), và reset khi respawn/đổi map.
+### 25. `Spectators` (`sets->spec.opened`) và `Info Window` (`sets->info.opened`) hoàn toàn chết
+- **File:** `obsidian/ui/menu.cpp` (dòng 5224–5225), `obsidian/hooks/hooks.h` (dòng 906, 960–971), `obsidian/legacy/ui_info.h`, `obsidian/legacy/ui_spectators.h`
+- **Nguyên nhân:** Hai header cửa sổ legacy không bao giờ được include/gọi; vòng lặp thu thập dữ liệu ở `hooks.h:960–971` đang bị comment.
+- **Ảnh hưởng:** Bật không hiện cửa sổ nào (chỉ ép vòng lặp player ở `hooks.h:906` chạy mỗi tick).
+- **Hướng sửa:** Nối lại dữ liệu và hàm render hoặc ẩn khỏi menu.
 
-### `#40` [HIGH] Surface ESP mất chữ khi inject giữa trận & font `.ttf` chưa đăng ký GDI
-- **Vị trí**: `obsidian/app/dllmain.cpp:128-149`, `obsidian/hooks/hooks.h:123-127, 235-251`
-- **Nguyên nhân**:
-  - `surf::font::setup(surf::font::esp, ...)` chỉ chạy khi `!_engine->in_game()` (hoặc `reset_hook`) → inject giữa trận làm `fonts[esp] == 0`, mất toàn bộ chữ ESP.
-  - `AutoInstallCustomModels()` chỉ copy `GothamPro*.ttf` vào `cstrike\fonts\`, không gọi `AddFontResourceExA(..., FR_PRIVATE, 0)` → `D3DXCreateFontA` và `ISurface` không thấy font, fallback về font mặc định.
-- **Hướng fix**: Đăng ký font bằng `AddFontResourceExA` lúc inject và khởi tạo `surf::font::esp` ngay lần đầu `_surface != nullptr` bất kể đã vào trận hay chưa.
+### 26. `Impact Rings` không hiện nếu tắt `Bullet Tracers`
+- **File:** `obsidian/hooks/hooks.h` (dòng 1457–1463), `obsidian/features/esp.h` (dòng 605–634)
+- **Nguyên nhân:** `fire_event_clientside_hook` chỉ push event `bullet_impact` khi `sets->visuals.bullet_tracers == true`, trong khi `impact_rings` đọc từ chính danh sách đó.
+- **Ảnh hưởng:** Bật `Impact Rings` mà tắt `Bullet Tracers` → không có vòng nào hiện.
+- **Hướng sửa:** Đổi điều kiện push thành `sets->visuals.bullet_tracers || sets->visuals.impact_rings`.
 
-### `#41` [HIGH] Lỗi Render DX9 (`sRGB`, double-`EndScene`, `key_click`, `global::screen`)
-- **Vị trí**: `obsidian/hooks/hooks.h:112-381`
-- **Nguyên nhân**:
-  - Không lưu/khôi phục `D3DRS_SRGBWRITEENABLE` và `D3DRS_COLORWRITEENABLE` → menu ImGui bạc màu / cháy sáng trên map HDR.
-  - Không lọc double-`EndScene` (CS:S gọi `EndScene` nhiều lần/frame cho reflection / render target / Steam Overlay).
-  - `global::key_click` / `key_do` cập nhật theo FPS `EndScene` (200–400Hz) nhưng `CreateMove` đọc theo tickrate (66Hz) → rớt phím bấm một lần.
-  - `global::screen` lấy qua `device->GetViewport()` dễ dính kích thước render target phụ (256×256) hoặc không cập nhật khi resize.
-- **Hướng fix**: Lưu/tắt/restore `D3DRS_SRGBWRITEENABLE` & `COLORWRITEENABLE`; bỏ qua `EndScene` phụ (so sánh render target / return address); lấy `global::screen` từ `_engine->get_screen_size(w, h)`.
+### 27. `Item Light Beams` không chạy nếu tắt world ESP filters
+- **File:** `obsidian/features/esp.h` (dòng 1100–1105, 1147, 1628, 1640, 1705)
+- **Nguyên nhân:** `world_filters` không tính `sets->visuals.item_light_beams`, nên `max_ents` dừng ở `max_clients + 1`; ngay cả khi bật `esp_filter[1]`, dòng 1147 vẫn skip `CPlantedC4` nếu `!esp_filter[4] && !bomb_timer`.
+- **Ảnh hưởng:** Bật `Item Light Beams` một mình sẽ không thấy cột sáng ở súng rơi / C4.
+- **Hướng sửa:** Thêm `sets->visuals.item_light_beams` vào `world_filters` và điều kiện không skip `CPlantedC4`.
 
-### `#42` [HIGH] Dropped ESP & Sky Beams vẽ đè vũ khí đang cầm + cắt cứng `max_ents = 512`
-- **Vị trí**: `obsidian/features/esp.h:905, 1253-1404`
-- **Nguyên nhân**:
-  - Không kiểm tra `m_hOwnerEntity == INVALID_EHANDLE_INDEX (-1)` → vẽ box & cột sáng `item_light_beams` lên cả súng/lựu/C4 trong tay mọi người chơi.
-  - `max_ents` giới hạn cứng ở `512` → map đông prop (entity index `> 512`) bị mất Bomb ESP, Bomb Timer, súng rơi, defuser.
-- **Hướng fix**: Quét Netvar `m_hOwnerEntity` và skip nếu entity đang có chủ; bỏ giới hạn cứng `512` (dùng `highest_ent + 1`, clamp hợp lý e.g. `2048` + check validity).
+### 28. Legit `Draw FOV` bỏ qua màu đã chọn (`fov_circle_color`)
+- **File:** `obsidian/ui/menu.cpp` (dòng 4902, 4946), `obsidian/features/esp.h` (dòng 954–965)
+- **Nguyên nhân:** `esp.h:958` hardcode `color::lm().with_alpha(220)` thay vì đọc `sets->visuals.fov_circle_color`.
+- **Ảnh hưởng:** Đổi màu ở nút `Draw FOV` không có tác dụng trong game.
+- **Hướng sửa:** Truyền `sets->visuals.fov_circle_color` khi vẽ FOV của legit aimbot.
 
-### `#43` [MEDIUM] ESP flag `"BLIND"` luôn bật & `cbox` lộn ngược khi gần camera
-- **Vị trí**: `obsidian/features/esp.h:50-72, 1199-1208`
-- **Nguyên nhân**:
-  - Check `flash_alpha > 50.0f` trong khi `m_flFlashMaxAlpha` mặc định của CS:S luôn là `255.0f`, `m_flFlashDuration` không đếm về `0`, và không check offset `!= 0`.
-  - `cbox::construct_points()` không kiểm tra `height <= 0` hoặc tọa độ vượt biên cực lớn khi `w` tiến sát `0.001f`.
-- **Hướng fix**: Kiểm tra offset `!= 0` và đọc đúng trạng thái flash (e.g. `m_flFlashDuration` mới tăng / `flash_alpha`), clamp `cbox` và skip nếu `height <= 0` hoặc vượt xa màn hình.
+### 29. Weapon Skins trỏ tới 13 file VTF custom không tồn tại
+- **File:** `obsidian/models/model_manager.h` (dòng 300–315, 363–401), `obsidian/ui/menu.cpp` (dòng 5276–5280)
+- **Nguyên nhân:** Toàn bộ đường dẫn `vgui/ak47/v_adidas`, `bloodsport`, `neon_rider`, `vgui/deagle/v_kitty`, `vgui/knife/v_karam`... không có trong repo lẫn CS:S gốc.
+- **Ảnh hưởng:** Kéo slider skin không đổi texture hoặc hiện ô caro lỗi.
+- **Hướng sửa:** Kèm bộ VTF/VMT tương ứng hoặc kiểm tra tồn tại file trước khi hiển thị tùy chọn skin.
 
-### `#44` [MEDIUM] Laser Sight biến mất ở Firstperson & OOF Arrow bỏ sót rìa trái/phải
-- **Vị trí**: `obsidian/features/esp.h:724, 1121-1129`
-- **Nguyên nhân**:
-  - `w2s(eye + cvector(0, 0, -4.0f), s_start)` nằm ngay tại near-plane camera (`w <= 0.001f`) nên `w2s` trả `false` ở Firstperson.
-  - `draw_oof_arrow()` chỉ gọi khi `!box.construct_points()` (địch ở hẳn sau lưng camera), không vẽ khi địch ở trước mặt phẳng camera nhưng ngoài màn hình (`screen.x < 0` hoặc `> screen.right`).
-- **Hướng fix**: Trong Firstperson đặt `s_start` tại vị trí màn hình lệch góc dưới-phải hoặc tính từ `eye + fwd * 12`; gọi `draw_oof_arrow()` khi điểm nằm ngoài `[0, screen.right] x [0, screen.bottom]`.
+### 30. Tab `Models` Neverlose v4 không gọi `ModelMgr::RefreshDynamicModels()`
+- **File:** `obsidian/ui/menu.cpp` (dòng 1215 vs 5245–5271)
+- **Nguyên nhân:** Chỉ layout Gamesense gọi `RefreshDynamicModels()` khi mở tab ESP.
+- **Ảnh hưởng:** Model mới thêm vào `cstrike/models/` không xuất hiện trong Neverlose v4.
+- **Hướng sửa:** Gọi `RefreshDynamicModels()` (1 lần khi mở tab hoặc qua nút Refresh) ở Neverlose v4.
 
-### `#45` [MEDIUM] Phụ kiện 3D không xoay theo yaw, Cánh cắm xuống đất & Trail cắt ngang map
-- **Vị trí**: `obsidian/features/esp.h:179-246, 298-477, 1068-1075`
-- **Nguyên nhân**:
-  - Sừng quỷ, Tai mèo, Quai Nón Lá cộng offset theo trục thế giới X/Y thay vì xoay theo `yaw` của player.
-  - `draw_3d_energy_wings()` truyền cả `pitch` (`angles.x`) vào `AngleVectors` → nhìn xuống hoặc bật Pitch Down AA làm cánh đâm thẳng xuống sàn.
-  - `local_trail` không clear khi `round_start` / đổi map và không ngắt đoạn khi khoảng cách 2 node > `150` unit.
-- **Hướng fix**: Xoay phụ kiện đầu theo `yaw`; chỉ dùng `qangle(0, angles.y, 0)` cho cánh; clear `local_trail` khi respawn/round start và bỏ qua nối nếu dist > `150`.
+### 31. Bật `Head Item` làm rò toàn bộ ESP lên đồng đội (dù tắt `Draw Teammates`)
+- **File:** `obsidian/features/esp.h` (dòng 1147, 1171)
+- **Nguyên nhân:** Điều kiện skip đồng đội có thêm `!sets->visuals.head_accessory`; khi đội mũ (`> 0`), đồng đội lọt qua dòng 1147 (dòng 1171 chỉ ẩn mũ).
+- **Ảnh hưởng:** Box, Name, HP/Armor/Ammo bar, Skeleton, Flags, Snaplines đều bị vẽ lên đồng đội.
+- **Hướng sửa:** Bỏ `!sets->visuals.head_accessory` khỏi điều kiện skip đồng đội.
 
-### `#46` [HIGH] Loạt lỗi trong Chams (`color_modulation`, `$flat`, local skin, `hand_chams`, XQZ)
-- **Vị trí**: `obsidian/models/model_manager.h:17-30, 199-241, 393-444`
-- **Nguyên nhân**:
-  - `models::end()` quên reset `_render_view->set_color_modulation({1, 1, 1})` → lem màu sang súng/prop vẽ sau.
-  - `chams::create()` ghi cứng `"$flat" "1"`, `"$selfillum" "1"` và init KeyValues bằng `"UnlitGeneric"` cho cả `VertexLitGeneric` → mất khối sáng tối Shaded.
-  - `is_local` đi qua vòng player chams → tô đè lên texture model anime Akame / Cissia của bản thân ở Thirdperson.
-  - `hand_chams` khớp chuỗi `"models/weapons/v_"` → tô luôn cả súng viewmodel (chung file `v_*.mdl`), và không hỗ trợ `hand_chams == 3` (Wireframe).
-  - `chams_style[0]` (XQZ xuyên tường) mặc định `false` và không có checkbox ở bất kỳ layout nào trong `menu.cpp`.
-- **Hướng fix**: Reset color modulation về `{1, 1, 1}` trong `end()`, tách KeyValues/flags đúng cho `VertexLitGeneric` vs `UnlitGeneric`, thêm option bỏ qua local chams, gắn `MATERIAL_VAR_WIREFRAME` khi `hand_chams == 3`, và thêm checkbox XQZ trên UI.
+### 32. `Camera FOV` (`sets->visuals.fov`) phá zoom khi ngắm AWP/Scout/AUG/SG552
+- **File:** `obsidian/hooks/hooks.h` (dòng 1270–1271)
+- **Nguyên nhân:** Ghi đè `p_setup->fov = sets->visuals.fov` vô điều kiện mà không kiểm tra `global::local->is_scoped()` và `sets->visuals.enabled`.
+- **Ảnh hưởng:** Đang ngắm zoom vẫn bị kéo rộng lại bằng custom FOV.
+- **Hướng sửa:** Chỉ ghi đè khi `sets->visuals.enabled && !global::local->is_scoped()`.
 
-### `#47` [HIGH] Custom 3D Model Changer thiếu precache, không restore & sai path `cstrike\custom`
-- **Vị trí**: `obsidian/hooks/hooks.h:881-914`, `obsidian/models/model_assets.h:68-70, 105`
-- **Nguyên nhân**:
-  - Đã capture `_string_table_container` và `GetModelForName` nhưng chưa dùng để add model vào `modelprecache` → server chưa precache thì `get_model_index()` luôn trả `-1`.
-  - Chỉ gán `m_nModelIndex` mà không gọi virtual `SetModelByIndex`.
-  - Tắt checkbox không restore lại model gốc.
-  - Khi tắt `custom_model_local_only`, `FRAME_RENDER_START` bỏ qua luôn local player nếu không bật `friends`.
-  - `model_assets.h:68-70, 105`: quét `cstrike\custom` sinh đường dẫn `<ten_pack>/models/player/xxx.mdl` thay vì `models/player/xxx.mdl`.
-- **Hướng fix**: Precache model qua `modelprecache` string table, gọi `SetModelByIndex`, lưu & restore model index gốc khi tắt, luôn áp dụng cho local nếu bật, và cắt prefix tên pack khi quét `cstrike\custom`.
+### 33. `chams::other::run` để kẹt `MATERIAL_VAR_IGNOREZ` ở pass visible
+- **File:** `obsidian/models/model_manager.h` (dòng 187–205)
+- **Nguyên nhân:** Khi `other_style[0] == false` và `other_style[2] == true` (XQZ), dòng 191 bật `MATERIAL_VAR_IGNOREZ` trên `model_material` nhưng không tắt lại trước khi vẽ pass visible ở dòng 202–205.
+- **Ảnh hưởng:** Pass visible vẫn bị vẽ xuyên tường.
+- **Hướng sửa:** Set lại `MATERIAL_VAR_IGNOREZ = false` trước pass visible.
 
-### `#48` [MEDIUM] Toàn bộ Weapon Skins thiếu file texture `.vtf`/`.vmt`
-- **Vị trí**: `obsidian/models/model_manager.h:265-280`
-- **Nguyên nhân**: Các đường dẫn `vgui/ak47/v_adidas`, `bloodsport`, `neon_rider`, `vgui/deagle/v_kitty`, `vgui/knife/survival_bowie`, `v_karam`, `vgui/other/C4`, ... **không tồn tại trong `scripts/`**.
-- **Triệu chứng**: Bật skin hiện ô caro tím-đen (missing texture).
-- **Hướng fix**: Bổ sung bộ file `.vtf`/`.vmt` tương ứng hoặc kiểm tra `is_error_material()` để fallback không override khi thiếu texture.
+### 34. Banner kill Hitmarker bay ra ngoài mép trên màn hình & alpha kẹt `255`
+- **File:** `obsidian/hooks/events.h` (dòng 99, 103, 124–151)
+- **Nguyên nhân:** `percent` chạy từ `4.0` về `0.9`; dòng 145 tính `y = (centery / 10.f * percent) - (centery / 4.f)` bị **âm** khi `percent < 2.5`; alpha nhân lên tới `350..508` rồi clamp về `255` trong ~1.5s đầu.
+- **Ảnh hưởng:** Chữ kill trôi khỏi mép trên hơn nửa thời gian hiển thị và không fade mượt.
+- **Hướng sửa:** Chuẩn hóa `frac = clamp((kill_timer - realtime) / 3.f, 0.f, 1.f)` để tính `y` và `alpha` trong `0..255`.
 
-### `#49` [MEDIUM] No Smoke thiếu `"Particle textures"`, Nightmode & `viewmodel_fov`
-- **Vị trí**: `obsidian/features/misc.h:217-315, 403`, `obsidian/hooks/hooks.h:1088`
-- **Nguyên nhân**:
-  - No Smoke chỉ tìm trong `"ClientEffect textures"` và `"Other textures"`, thiếu `"Particle textures"` (`TEXTURE_GROUP_PARTICLE` / `nullptr`).
-  - `nightmode()` nằm sau check `global::local->valid()` trong `misc::run()` → bật/tắt khi chết/spectate không ăn.
-  - `asus_walls` có slider trên UI nhưng không có code modulate alpha tường.
-  - `viewmodel_fov` ép `90.0f` kể cả khi đã tắt `sets->visuals.enabled`.
-- **Hướng fix**: Tìm material khói với group `"Particle textures"`/`nullptr`, chuyển `nightmode()` + `asus_walls` ra ngoài check `local->valid()`, và gate `viewmodel_fov` theo `sets->visuals.enabled`.
+### 35. Cờ `HK` (`flag_hk`) không kiểm tra mũ (`m_bHasHelmet`)
+- **File:** `obsidian/features/esp.h` (dòng 1437–1444)
+- **Nguyên nhân:** Chỉ check `if (ap_val > 0)` rồi luôn in `"HK"`.
+- **Ảnh hưởng:** Địch chỉ mua giáp Kevlar (không mũ) vẫn hiện `"HK"`.
+- **Hướng sửa:** Kiểm tra `m_bHasHelmet` để phân biệt `"HK"` và `"K"`.
 
-### `#50` [HIGH] Lỗi Hitmarker, Bomb Timer, Bullet Tracers & rò rỉ RAM ở event queues
-- **Vị trí**: `obsidian/hooks/events.h:74-77, 133-169`, `obsidian/features/esp.h:935`, `obsidian/hooks/hooks.h:1123-1215`
-- **Nguyên nhân**:
-  - `events.h:74`: `if (!sets->misc.killshot) killstreak = 0;` reset nhầm biến `killstreak` của Hitmarker mỗi frame (`killshot` dùng `killstreak2`).
-  - Bomb Timer: join giữa round khi bomb đã đặt thì `planted` vẫn `false` → không hiện ESP/timer; sau khi nổ, `x` âm truyền `D3DRECT` ngược vào `device->Clear()`.
-  - Bullet Tracers (`hooks.h:1178`) lấy `get_eye_pos()` lúc nhận event `bullet_impact` (trễ 1 RTT ping) → tia xuất phát lệch khi đang chạy.
-  - Khi `sets->visuals.enabled == false`, `emit_sound_hook` (vì `esp_show[4]` mặc định `true`) và `fire_event_clientside_hook` vẫn `push_back` liên tục vào `server::sounds`, `bullet_tracers`, `damage_popups`, `kill_effects` nhưng `esp::draw()` không chạy để pop/clear → leak RAM vô hạn và thiếu mutex bảo vệ thread.
-- **Hướng fix**: Bỏ dòng xóa nhầm `killstreak`; detect `CPlantedC4` trực tiếp không chỉ dựa vào `planted` và clamp `x >= 0`; lưu `last_shot_eye_pos` khi bắn; guard `push_back` theo `visuals.enabled`, giới hạn max size và bảo vệ bằng `std::mutex`.
+### 36. `esp::last_shot_eye_pos` chưa bao giờ được gán giá trị
+- **File:** `obsidian/features/esp.h` (dòng 191, 200), `obsidian/hooks/hooks.h` (dòng 1460–1462)
+- **Nguyên nhân:** Luôn bằng `(0, 0, 0)`.
+- **Ảnh hưởng:** `bullet_tracers` luôn fallback sang `global::local->get_eye_pos()` bị trễ sau khi đạn bay.
+- **Hướng sửa:** Lưu `last_shot_eye_pos` ngay lúc bắn (`IN_ATTACK`) trong `CreateMove`.
 
----
+### 37. `Distance Fade` (`sets->visuals.fade`) không mờ theo khoảng cách
+- **File:** `obsidian/ui/menu.cpp` (dòng 5029), `obsidian/features/esp.h` (dòng 1122, 1159)
+- **Nguyên nhân:** Chỉ cộng/trừ alpha `±7` mỗi frame theo trạng thái dormant/occluded (phụ thuộc FPS), không tính khoảng cách.
+- **Ảnh hưởng:** Không có hiệu ứng mờ dần theo khoảng cách thật và tốc độ fade thay đổi theo FPS.
+- **Hướng sửa:** Nhân theo `dist` thực tế hoặc đổi tên đúng nghĩa + nhân `frametime`.
 
-## Nhóm 6 — UI (`menu.cpp`), Config, Injector, Preview Apps & Scripts
+### 38. Gamesense UI giấu slider `ASUS Walls` vào trong `if (nightmode)`
+- **File:** `obsidian/ui/menu.cpp` (dòng 1338–1343), `obsidian/features/misc.h` (dòng 327–338)
+- **Nguyên nhân:** Slider chỉ hiện khi `nightmode == true`, mà chính nhánh đó trong `misc::nightmode()` lại ép `alpha_modulate(1.0f)`.
+- **Ảnh hưởng:** Không thể chỉnh độ trong suốt tường từ giao diện Gamesense.
+- **Hướng sửa:** Đưa slider `ASUS Walls` ra ngoài `if (nightmode)` và tôn trọng alpha khi `nightmode` bật.
 
-### `#51` [MEDIUM] Gắn nhầm index ESP, Live Preview & thiếu màu / layout trong `menu.cpp`
-- **Vị trí**: `obsidian/ui/menu.cpp:722, 759, 804, 1574, 1679-1688`
-- **Nguyên nhân**:
-  - `menu.cpp:1574`: `"C4 Bomb ESP"` nối vào `esp_filter[3]` (lựu đạn đang bay `CBaseCSGrenadeProjectile`) thay vì `esp_filter[4]` (C4).
-  - `RenderEspLivePreview`: Box (`L722`) đọc `esp_show[0]` (Name), Health/Armor Bar (`L759, 804`) đọc `esp_show[1]` (Box) thay vì `esp_bar[0]`/`esp_bar[1]`.
-  - `esp_ct` không có color picker ở bất kỳ layout nào; `esp_t` chỉ có ở NL v4.
-  - Combo `UI Architecture` (`L1679`) chỉ liệt kê 6 layout (`0..5`), thiếu `LAYOUT_NEVERLOSE_V4` (`6`).
-- **Hướng fix**: Đổi index đúng cho C4 & Preview, thêm color picker T/CT cho ESP & Chams, thêm mục `7. Neverlose CS2 v4` vào `layout_names`.
+### 39. 4 card `NLBeginCard` bị khai báo sai số dòng trong Neverlose v4 (bên cạnh `ANTI-AIM` ở #19)
+- **File:** `obsidian/ui/menu.cpp`
+  - Dòng 4849 (`ACCURACY`): khai báo `5`, vẽ `4` (dư 1 dòng trống).
+  - Dòng 4885 (Legit `MAIN`): khai báo `3`, vẽ `2` (dư 1 dòng trống).
+  - Dòng 4979 (`BACKTRACK & MELEE`): khai báo `7`, vẽ **`8`** → **cắt mất dòng `Auto Crouch`**.
+  - Dòng 5186 (`EFFECTS`): khai báo `6`, vẽ `5` (dư 1 dòng trống).
+- **Hướng sửa:** Cập nhật lại tham số `row_count` khớp đúng số dòng thực tế.
 
-### `#52` [MEDIUM] Lỗi Presets & Controls chết ở Neverlose 2.0 / NL v4 / Aternos / Synthetic / Fatality
-- **Vị trí**: `obsidian/ui/menu.cpp:2119-2241, 2395-2405, 2553-2569, 2720-2758, 3270-3277, 3708-3727`
-- **Nguyên nhân**:
-  - **Neverlose 2.0** (`L2158-2241`): 3 preset HvH quên set `sets->rage.enabled = true`; preset Legit quên tắt `rage.enabled`/`pitch_aa`/`yaw_aa`; các subtab `ESP/Chams/World` và `Exploits/Movement` cùng trỏ 1 `target_tab`.
-  - **Neverlose CS2 v4**: `Hand Chams` (`L3711`) chỉ có 3 mục (`0..2`) nhưng layout khác cho chọn `3` (Wireframe) → OOB index; thiếu Combo chọn `model_selection`; skin IDs cho kéo `0..10` dù chỉ có `1..3` / `1` / `1..2`; `NLSliderIntRow` (`L3275`) bỏ qua `fmt` (mất đơn vị `"ms"`, `"t"`).
-  - **Aternos** (`L2395-2405`): 9 nút `Nickname/Weapon/Zoom/Bomb/HP/Money/Hit/Box/C4` chỉ toggle biến `static bool` cục bộ hoặc không có handler.
-  - **Synthetic** (`L2553-2569`): popup `Keybind Config` chỉ sửa biến `static` cục bộ.
-  - **Fatality** (`L2720-2758`): 8 subtab vũ khí chỉ đổi `fat_weapon_subtab` nhưng tab nội dung không đọc.
-- **Hướng fix**: Sửa preset/subtab Neverlose 2.0, đồng bộ NL v4 combo/slider/format/model picker, và nối hoặc ẩn các nút giả ở layout phụ.
-
-### `#53` [MEDIUM] Lỗi gán phím Menu (`ImGuiKey` → `VK`), Panic Mode & ~20+ control chết
-- **Vị trí**: `obsidian/ui/menu.cpp:1757`, `obsidian/hooks/hooks.h:96, 225-233, 367, 1101`
-- **Nguyên nhân**:
-  - `menu.cpp:1757`: `else vk = k;` lưu thẳng giá trị `ImGuiKey` (`512+`) vào Win32 `VK` `sets->menu.menu_key` → không mở lại menu được nếu bấm phím ngoài bảng (Space, CapsLock, ...).
-  - Lệch 2 biến `Menu::show_menu` vs `sets->menu.opened`: Panic Mode (`hooks.h:225-233`) chỉ set `sets->menu.opened = false`, không reset `Menu::show_menu = false` → tắt panic bằng `NUMPAD5` menu tự bật lại.
-  - ~20+ control có trên UI nhưng chưa có logic đọc: `legit.aim.draw_fov`, `disable_in_smoke`, `enable_rcs`, `standalone_rcs`, `auto_crouch`, `other_fov`/`other_smooth`, `silent_mode`, `fov_selection`, `aim_usage`, `predicted_position`, `nospread`, `rage.override_resolver`, `misc.aj_percent`, `fast_ladder`, `circle_strafe`, `edge_jump`, `visuals.asus_walls`, `flag_scoped`, `flag_reloading`, `fov_circle`, `grenade_trajectory`, `hit_capsules`, `viewmodel_offset_*`, `health_bar_pos`/`armor_bar_pos`/`name_pos`/`weapon_pos`.
-- **Hướng fix**: Map đầy đủ `ImGuiKey -> VK_*` (bỏ qua nếu không map được), dùng 1 nguồn truth cho trạng thái mở menu, và triển khai hoặc dọn gọn các control chưa nối logic.
-
-### `#54` [MEDIUM] Config Manager lệch đường dẫn, thiếu 90+ biến & không đồng nhất profile
-- **Vị trí**: `obsidian/core/config_manager.h:40-278`, `obsidian/ui/menu.cpp:1829, 1841, 2100, 3448, 3734, 3741`, `scripts/configs/default.ini`
-- **Nguyên nhân**:
-  - Repo có `scripts/configs/default.ini` nhưng `config_manager.h` chỉ đọc/ghi `c:/obsidian/configs/<file>.txt`.
-  - Các layout lưu/đọc tên khác nhau (`global_profile` / `neverlose_profile` / `default`), Neverlose 2.0 không có nút Load.
-  - `parse_configs()` trả tên file có sẵn đuôi `.txt`, nếu truyền lại vào `parse()`/`write()` sẽ thành `.txt.txt`.
-  - Hơn 90 biến `sets->...` mới (`rage.*`, `thirdperson*`, `custom_model*`, `head_accessory*`, `energy_wings*`, `bullet_tracers*`, `kill_effect*`, `fake_ping`, `fakelag_*`, `fake_duck`, `slow_walk*`, `menu_key`, ...) chưa được đăng ký trong `configs::on_inject()`.
-- **Hướng fix**: Thống nhất đường dẫn & đuôi file, hỗ trợ load `default.ini`, bỏ trùng đuôi `.txt`, và đăng ký đầy đủ toàn bộ biến `sets->...`.
-
-### `#55` [LOW–MEDIUM] Injector, Batch Script, Preview Apps & Dọn dẹp nhỏ
-- **Vị trí**: `obsidian/app/injector.cpp:94-240, 397`, `install_custom_skins.bat:90-140`, `obsidian/app/preview_win32.cpp:68-118`, `obsidian/app/preview_mac.cpp:101-106`, `obsidian/core/logger.h:68`, `obsidian/hooks/hooks.h:1222`, `obsidian/sdk/game_defs.h:370-374`
-- **Chi tiết**:
-  - `injector.cpp`: không check tồn tại `obsidian.dll`, không check double-inject, không check tiến trình x86 vs x64, vẫn gọi `VirtualFreeEx(pAlloc)` khi `WaitForSingleObject` bị `WAIT_TIMEOUT` (crash game), `CopyDirectoryRecursive` chỉ tạo 1 cấp thư mục, copy `skins`/`custom` thẳng vào `cstrike\`, ghi nhầm bấm `[F2]` dù không bind `F2`.
-  - `install_custom_skins.bat`: dùng `>>` ghi trùng lệnh mỗi lần chạy, ghi cvar không tồn tại `cl_consistency 0`, chép model vào `cstrike\custom\` trùng lặp với `dllmain.cpp` & `injector.cpp`.
-  - `preview_win32.cpp`: không load font nào, khởi động ẩn (`show_menu = false`), thiếu nhánh `D3DERR_DEVICENOTRESET`.
-  - `preview_mac.cpp`: quên gọi `configs::on_inject()`.
-  - Khác: `hooks::remove()` chưa được gọi ở đâu; `logger.h:68` (`write_hex`) thiếu `<< std::hex` và `hconsole` không được init; `hooks.h:1222` ghi log thẳng ra `C:/obsidian_log.txt`; typo tên vũ khí `"xm014"` và `"smoke_grende"`.
+### 40. Thiếu / dư trường trong `config_manager.h`
+- **File:** `obsidian/core/config_manager.h` (dòng 172–173, 179, 190), `obsidian/core/settings.h` (dòng 43, 50), `obsidian/ui/menu.cpp` (dòng 2890–2899)
+- **Thiếu (không được Save/Load):** 8 biến visual Neverlose v4, ~40 keybind local, `Menu::current_layout`, `nl_surface_mode`, `sets->info.style[0..5]` (còn `//TODO`), `sets->menu.x/y`, và kênh alpha `color::a` của toàn bộ màu.
+- **Lưu thừa (không có code đọc):** `esp_show[4]` (`steps`), `esp_show[5]` (`shots`), `esp_check[1]` (`on_sound`).
+- **Hướng sửa:** Bổ sung serialization cho các trường còn thiếu và gỡ các trường chết.
 
 ---
 
-## Lộ Trình Fix Đề Xuất
-
-1. **Giai đoạn 1 — Core, ABI & Packet Pipeline (ưu tiên cao nhất)**
-   - `#01` (`_globals` từ `client.dll`), `#02` (`convar` ABI), `#03` (`SetFontGlyphSet` 9 args), `#04` (`get_color_modulation` `void`), `#05`–`#18` (an toàn bộ nhớ, `vthook`, `pattern`, `map_changed`, `class_ids`, `offsets`), `#19` (`bSendPacket` thật), `#20` (`SendDatagram`/`fake_ping`), `#21` (`global::realtime` + `WM_KILLFOCUS`), `#22` (`lock_cursor`), `#23` (`tick_count` + `EmitSound` idx 5).
-2. **Giai đoạn 2 — Combat, Movement, Visuals & Models**
-   - `#24`–`#35`, `#56` (Silent Aim `can_shoot` + `AutoScope` cooldown + studio hitboxes + CS:S v92 polar No-Spread + Prediction + Autowall + Anti-Aim + Spinbot Thirdperson & 2 mode xoay + Backtrack + Triggerbot + Knifebot + Legit fixes).
-   - `#36`–`#38` (`m_MoveType` 1 byte + `FL_INWATER` + AutoStrafer + `fix_movement` + bind SlowWalk/FakeDuck + `antismac`).
-   - `#39`–`#50` (Thirdperson `CInput` không cần host + `AddFontResourceExA` + DX9 `sRGB`/double-`EndScene` + `m_hOwnerEntity` + `max_ents` + `BLIND`/OOF/Laser + Chams/ColorMod/XQZ + Model Precache + NoSmoke + Events/Leak/Mutex).
-3. **Giai đoạn 3 — UI, Config, Injector & Preview**
-   - `#51`–`#55` (sửa index ESP/Preview, NL/Fatality/Aternos/Synthetic, `ImGuiKey -> VK`, đồng nhất `show_menu`/`opened`, hoàn thiện `config_manager.h`, sửa `injector.cpp`, `install_custom_skins.bat`, `preview_*.cpp`, cleanup nhỏ).
-
-
-#57 [HIGH] Crash Handler (VEH) & vòng đời luồng trong dllmain.cpp
-
-
-  
-
-  
-AddVectoredExceptionHandler(1, SafeCrashHandler) chạy first-chance trước SEH, dễ bị kích hoạt nhầm khi IsBadReadPtr/IsBadWritePtr kiểm tra vùng nhớ không hợp lệ và tạo dump giả.
-
-  
-Gọi std::ofstream và MiniDumpWriteDump ngay trên luồng đang lỗi (kể cả EXCEPTION_STACK_OVERFLOW), và đặt mei.ClientPointers = TRUE (sai với chuẩn MSDN là FALSE cho in-process dump).
-
-  
-Thoát timeout ở dòng 247–253 không gọi FreeConsole(); FindWindowA("Valve001", NULL) lặp vô hạn không lọc theo PID hiện tại; CreateThread (dòng 313) thiếu CloseHandle; DLL_PROCESS_DETACH không đóng g_DebugLog.
-
-  
-
-  
-
-  
-
-  
-
-#58 [HIGH] Tràn biên mảng, UB ký tự, chia 0 & vi phạm ODR trong core headers
-
-
-  
-
-  
-types.h:82-85, 129-157: change_case(char) không ép (unsigned char) trước std::isupper/std::tolower; keynames[254] / inputkeynames[254] nhỏ hơn global::key[0xFE + 1] (255 phần tử → OOB tại 0xFE), index 3 sai encoding ("Ã±ancel"), và 124..253 là nullptr.
-
-  
-math_utils.h:45, 51, 75-86: nhánh fallback RandomFloat chia cho 0 khi min == max; các hàm vectorangles, sincos, anglevectors và các hàm CRC32_* ở checksum_crc.h:78-172 định nghĩa non-inline trong .h (vi phạm ODR LNK2005).
-
-  
-vector_math.h:28, 81, 180-200, 359-375: constructor Vector() để x, y, z chưa khởi tạo; toán tử /, /= không chặn chia 0; Vector::IsValid() thiếu thân hàm; VectorAligned thiếu alignas(16) và chưa khởi tạo w.
-
-  
-
-  
-
-  
-
-  
-
-#59 [HIGH] Data Race đa luồng, cvars.setup() lặp phần tử & sai kích thước kiểu 64-bit
-
-
-  
-
-  
-state.h:12-57: trạng thái dùng chung giữa luồng render DX9, WndProc và luồng chính thiếu std::atomic / std::mutex.
-
-  
-local_cvars.h:85-102: cvars.setup() thiếu all_cvars.clear() nên nếu gọi lại sẽ nhân đôi phần tử.
-
-  
-precompiled.h:34-68, 112: nhánh non-Win32 định nghĩa DWORD/LONG là 8 byte trên macOS/Linux 64-bit thay vì 4 byte (uint32_t/int32_t), và đặt using namespace std; trong header chung.
-
-  
-
-  
-
-  
-
-  
-
-#60 [HIGH] Format-string UB & thiếu null-check trong lớp vẽ chữ
-
-
-  
-
-  
-surface_draw.h:15-29, 76-98: surf::font::setup() và surf::prim::* không kiểm tra _surface != nullptr; surf::font::size() return sớm nhưng không gán width = height = 0.
-
-  
-esp.h:618, 1174, 1385 và events.h:22, 116: truyền trực tiếp chuỗi động (.c_str()) vào tham số fmt của vsprintf_s thay vì "%s", str.
-
-  
-
-  
-
-  
-
-  
-
-#61 [MEDIUM] Lỗi tính màu & dải vẽ cũ khi đổi vị trí đột ngột
-
-
-  
-
-  
-color.h:25-31, 80-93: operator+=(int) không chặn dưới 0 khi cộng số âm và trả về theo giá trị thay vì color&; from_hsv() không chuẩn hóa h < 0 về [0, 1).
-
-  
-esp.h:179-205: local_trail không được xóa khi vị trí nhân vật nhảy đột ngột (respawn/teleport), gây vẽ đường thẳng nối qua màn hình.
-
-  
-
-  
-
-  
-
-  
-
-#62 [MEDIUM] Lỗi hình học 3D & nhân bản dữ liệu mesh
-
-
-  
-
-  
-wings_mesh.h:100-123: 2 đỉnh độ dày (base_idx + 10/11) không nối vào tam giác nào và mesh chỉ single-sided dù comment ghi Double-Sided.
-
-  
-accessories_mesh.h:227-276: GenerateCrown đặt chóp mũi trùng góc left_v (i * 2) thay vì giữa (i * 2 + 1) làm các mũi bị lệch một bên; vành trên 1.0f + h_base quên nhân sc cho 1.0f.
-
-  
-phoenix_mesh.h:6-9: dùng static const cho mảng 3265 đỉnh và 15045 chỉ số trong header .h → nhân bản ~79 KB dữ liệu ở mỗi file .cpp include nó.
-
-  
-
-  
-
-  
-
-  
-
-#63 [HIGH] Crash giải phóng bộ nhớ tĩnh ở preview_mac.cpp & lỗi header font
-
-
-  
-
-  
-preview_mac.cpp:99: gọi AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, ...) nhưng quên đặt skeet_cfg.FontDataOwnedByAtlas = false → khi thoát ứng dụng, Dear ImGui gọi IM_FREE lên mảng tĩnh gây crash; thiếu kiểm tra gl_context == nullptr.
-
-  
-font_data.h:1: thiếu #pragma once và định nghĩa mảng toàn cục non-inline/non-static.
-
-  
-preview_win32.cpp:43-50, 94-111: dùng GetAsyncKeyState không kiểm tra cửa sổ đang focus (GetForegroundWindow() == hwnd) và thiếu check hwnd == NULL.
-
-  
-
-  
-
-  
-
-  
-
-#64 [MEDIUM] Lỗi vẽ sai DrawList & tràn layout trong loader_legacy_ui.h
-
-
-  
-
-  
-Dùng draw_list của cửa sổ cha để vẽ vào 2 child window (LeftPanel, RightPanel) thay vì ImGui::GetWindowDrawList() của từng child.
-
-  
-Nút Close và nút chính dùng IsMouseHoveringRect + IsMouseClicked(0) thay vì InvisibleButton (click xuyên khi có cửa sổ khác đè lên).
-
-  
-ImGui::SetCursorPos(ImVec2(10.0f, 106.0f)) (dòng 248) hardcode tọa độ Y khiến hộp LogScroll đè lên tiêu đề khi thanh tiến trình xuất hiện; AddLog() hardcode giờ "12:00:00".
-
-  
-
-  
-
-  
-
-  
-
-#65 [LOW–MEDIUM] Cấu hình Build & CI
-
-
-  
-
-  
-obsidian.vcxproj:48-58, 103: hardcode đường dẫn tuyệt đối DirectX SDK thay vì $(DXSDK_DIR) và biên dịch thừa imgui_demo.cpp vào bản Release.
-
-  
-build.yml:41, 57: bước cài DirectX SDK không kiểm tra ExitCode, và Compress-Archive -Path output\* nén lẫn các file trung gian/debug (.pdb, .lib, .exp).
+# Phần 3 — Audit Sâu Core / SDK / D3D9 / Win32 / App (#41–#51)
+
+### 41. [P0] VEH `SafeCrashHandler` timeout UAF, closed-handle race & deadlock Loader/Heap lock
+- **File:** `obsidian/app/dllmain.cpp` (dòng 169–173, 181–212, 215–251)
+- **Nguyên nhân:**
+  - `SafeCrashHandler` tạo `g_DumpDoneEvent` (dòng 236, không bao giờ wait), tạo `DumpWorkerThread` (dòng 238) và đợi `WaitForSingleObject(hThread, 5000)`. Nếu `MiniDumpWriteDump` > 5s, handler đóng `g_DumpDoneEvent`, reset `g_Dumping = 0` và return `EXCEPTION_CONTINUE_SEARCH` (hủy stack chứa `g_CrashPointers`), trong khi worker thread vẫn đọc pointer dangling và gọi `SetEvent` trên handle đã đóng.
+  - Gọi `CreateThread` + wait trong VEH sẽ deadlock nếu crash xảy ra khi giữ OS Loader Lock; gọi `LogTrace()` (`std::ofstream` / `printf`) trong worker thread sẽ deadlock nếu crash xảy ra trong CRT heap lock.
+- **Ảnh hưởng:** Treo cứng game (deadlock) khi crash, lỗi handle hoặc dump bị hỏng.
+- **Hướng sửa:** Không cấp phát heap / `std::ofstream` / `CreateThread` trong VEH; dùng handle file Win32 mở sẵn và ghi đồng bộ trực tiếp hoặc tách crash reporter process ngoài.
+
+### 42. [P0] Data race `g_DebugLog` & `DLL_PROCESS_DETACH` không đợi `MainInitThread`
+- **File:** `obsidian/app/dllmain.cpp` (dòng 18–32, 181, 203, 205, 281–330, 399–409)
+- **Nguyên nhân:** `static std::ofstream g_DebugLog` được mở/ghi/flush không mutex từ cả `MainInitThread` lẫn `DumpWorkerThread`, rồi bị đóng trong `DLL_PROCESS_DETACH` mà không báo dừng hay đợi `MainInitThread` (vốn có thể sleep/poll tới 60s).
+- **Ảnh hưởng:** UB / crash khi log song song hoặc unload lúc đang khởi tạo.
+- **Hướng sửa:** Bảo vệ `g_DebugLog` bằng mutex/CRITICAL_SECTION và dùng stop event để dừng `MainInitThread` sạch sẽ trước khi đóng/unload.
+
+### 43. [P0] `memory::pattern` thiếu backtracking & đọc tràn bộ nhớ (OOB) khi kết thúc bằng `?`
+- **File:** `obsidian/core/memory_utils.h` (dòng 11–48)
+- **Nguyên nhân:**
+  - **Thiếu backtracking (dòng 41–45):** Khi mismatch sau một đoạn khớp dở (`firstMatch != 0`), reset `pat = pattern.c_str()` nhưng vòng `for` vẫn `pCur++` thay vì quay lại `firstMatch`. Mọi pattern có tiền tố lặp (ví dụ `"55 8B EC"` trên `55 55 8B EC`) đều bị bỏ sót.
+  - **OOB read (dòng 33–39):** Nếu `pat` kết thúc bằng dấu `"?"` đơn (`pat[0] == '?'`, `pat[1] == '\0'`), dòng 33 đọc `pat[2]` (vượt `'\0'`); nếu khác `0` sẽ đọc `*(WORD*)pat` và nhảy `pat += 2` vào vùng nhớ ngoài chuỗi.
+- **Ảnh hưởng:** Miss signature hợp lệ hoặc access violation crash khi quét pattern kết thúc bằng `?`.
+- **Hướng sửa:** Parse pattern thành mảng `(byte, mask)` trước khi quét và rewind `pCur` về `firstMatch` khi mismatch.
+
+### 44. [P0] `vthook::initialize` Use-After-Free khi gọi lại & thiếu copy/move guard (Rule of Three)
+- **File:** `obsidian/core/memory_utils.h` (dòng 65–122)
+- **Nguyên nhân:** Nếu gọi `initialize(pp_class_base)` khi đang hook mà chưa `unhook()`, dòng 106–110 `delete[] newvt` trong khi `*pp_class_base` vẫn trỏ vào `&newvt[1]`; dòng 112–118 liền đọc `get_vt_count(oldvt)` và `memcpy` từ vùng nhớ đã giải phóng. Class sở hữu `newvt` nhưng không `= delete` copy constructor/assignment.
+- **Ảnh hưởng:** Heap Use-After-Free khi re-init; double-free nếu copy `vthook`.
+- **Hướng sửa:** Gọi `unhook()` trước khi `delete[] newvt` và `= delete` copy constructor/assignment.
+
+### 45. [P0] `INetChannel` / `CNetChan` bị lệch vtable 1–3 slot
+- **File:** `obsidian/sdk/network.h` (dòng 60–129)
+- **Nguyên nhân:** 3 hàm pure virtual bị comment bỏ: `SetDemoRecorder` (dòng 72), `SendData` (dòng 90), `SendDatagram` (dòng 95). Mọi virtual method đứng sau (`SetChallengeNr`, `Reset`, `Clear`, `Shutdown`, `SendNetMsg`, `SetChoked`, `Transmit`...) đều bị dịch lên `-1`, `-2`, hoặc `-3` slot so với `CNetChan` thật của Source Engine.
+- **Ảnh hưởng:** Gọi bất kỳ hàm virtual nào sau `SetTimeout` sẽ nhảy vào sai hàm engine → crash ngay lập tức.
+- **Hướng sửa:** Giữ đủ 3 slot placeholder (pure virtual) đúng thứ tự vtable CS:S v92.
+
+### 46. [P0] `d3d::font::draw` / `size` / `size_w` null dereference & lỗi ODR
+- **File:** `obsidian/hooks/d3d_render.h` (dòng 40, 46, 64, 78–153, 353, 380)
+- **Nguyên nhân:** `size()`, `size_w()`, `draw()`, `draw_w()` truyền `text`/`fmt` thẳng vào `vsnprintf`/`wcslen`/`vswprintf` không check null (ở `draw()`, `vsnprintf` chạy dòng 114 *trước* check `!device || !fonts[font_id]` dòng 117). 7 hàm tự do (`setup`, `reset`, `restore`, `draw`, `draw_w`, `screen_transform`, `w2s`) thiếu `inline` trong header.
+- **Ảnh hưởng:** Crash ngay khi chuỗi là `nullptr`; lỗi linker `LNK2005` nếu include ở >1 file `.cpp`.
+- **Hướng sửa:** Check `!fmt` / `!text` và kiểm tra `!device || !fonts[font_id]` trước `vsnprintf`; thêm `inline` cho các hàm định nghĩa trong header.
+
+### 47. [P0] `widgets.h`: OOB read, null deref, format-string, chia 0, biến chưa khởi tạo & ODR
+- **File:** `obsidian/ui/widgets.h`
+  - **`keybinder` (dòng 661–665, 707):** Không kiểm tra `value.key <= 255`; các VK hợp lệ chưa map (`0x0D`, `0x7C..0xFE`) có `keynames[value.key] == nullptr` truyền thẳng làm `fmt` vào `font::draw` → crash `vsnprintf`.
+  - **`combo_t` (dòng 349–378, 455, 496):** Không kẹp `*value` vào `[0, size - 1]`; mỗi constructor bỏ sót khởi tạo con trỏ kia (`value` vs `values`); early return trong `on_logic()` để `x, x1, y, y1, p_cont` chưa khởi tạo.
+  - **`slider<T>` (dòng 258, 267):** Chia 0 khi `pmax == pmin`; underflow khi `T` unsigned.
+  - **`pageswitcher` (dòng 715, 724–735):** Thiếu check `tab >= 0 && tab < tab_max` và `size > 0` (nếu `size == 0`, bấm `>` ra `page[tab] = -1` → OOB `names[-1]`).
+  - **Format-string & thiếu null check `sets` (dòng 57, 190, 214, 273, 437, 485, 496, 503, 631, 707–708, 735, 765):** Truyền trực tiếp label làm `fmt` thay vì `"%s", ...`.
+  - **ODR (dòng 21–46, 53, 125, 171, 594, 636, 713, 741, 771):** Biến toàn cục và hàm định nghĩa trong header không có `inline`.
+
+### 48. [P1] `preview_win32.cpp`: rò `HWND`, rò bộ nhớ font ImGui & `Reset()` không kiểm tra lỗi
+- **File:** `obsidian/app/preview_win32.cpp` (dòng 61–66, 126–134, 264–287)
+- **Nguyên nhân:**
+  - Nếu `CreateDeviceD3D(hwnd)` lỗi, không gọi `DestroyWindow(hwnd)` trước `UnregisterClass` → rò `HWND`.
+  - Đặt `skeet_cfg.FontDataOwnedByAtlas = false` *trước* `AddFontFromFileTTF` → ImGui cấp phát buffer file font nhưng không bao giờ giải phóng.
+  - `ResetDevice()` gọi `ImGui_ImplDX9_CreateDeviceObjects()` kể cả khi `Reset()` thất bại; `WM_SIZE` không check `w == 0 || h == 0`.
+- **Hướng sửa:** Gọi `DestroyWindow(hwnd)` khi fail; giữ `FontDataOwnedByAtlas = true` cho `AddFontFromFileTTF`; chỉ recreate device objects khi `SUCCEEDED(hr)` và bỏ qua `WM_SIZE` kích thước 0.
+
+### 49. [P1] `dllmain.cpp`: rò GDI font & stream console khi timeout
+- **File:** `obsidian/app/dllmain.cpp` (dòng 150–163, 257–261, 305–307, 335–337)
+- **Nguyên nhân:** `AddFontResourceExA(..., FR_PRIVATE, 0)` nạp tối đa 14 font nhưng không gọi `RemoveFontResourceExA` khi unload; nhánh timeout gọi `FreeConsole()` mà không đóng/khôi phục `stdout/stderr/stdin` đã redirect bằng `freopen_s`.
+- **Ảnh hưởng:** Rò tài nguyên GDI mỗi lần reinject; dangling stream sau khi timeout.
+- **Hướng sửa:** Lưu đường dẫn font đã nạp để `RemoveFontResourceExA` lúc detach và đóng/restore stdio trước `FreeConsole()`.
+
+### 50. [P1] `trace_utils.h`: lỗi ODR, stub `DidHitWorld`/`GetEntityIndex` sai & `trace_t` chưa khởi tạo
+- **File:** `obsidian/sdk/trace_utils.h` (dòng 203, 248, 255–275)
+- **Nguyên nhân:** `DidHitWorld()`, `DidHitNonWorldEntity()`, `GetEntityIndex()` thiếu `inline`; `DidHitWorld()` luôn trả `false` và `GetEntityIndex()` luôn trả `-1` (khiến `DidHitNonWorldEntity()` trả `true` ngay cả khi trúng `CWorld`); constructor mặc định của `CBaseTrace`/`CGameTrace` không zero-init các field (`fraction`, `m_pEnt`, `allsolid`, `startsolid`).
+- **Ảnh hưởng:** Lỗi linker đa TU, check trúng tường/địch sai nếu dùng, và UB khi đọc `trace_t` chưa ghi.
+- **Hướng sửa:** Thêm `inline`, implement đúng `DidHitWorld()` / `GetEntityIndex()` dựa trên `m_pEnt`, và value-initialize các field trong constructor.
+
+### 51. [P2] Các lỗi nhỏ cụ thể khác trong Core / SDK
+- **`obsidian/sdk/interfaces.h` (dòng 252, 430–433, 634–639):** `cinput::m_fCameraInThirdPerson()` thiếu `if (!this) return nullptr;` (trả địa chỉ rác `0x8D`); `ivmodelinfo::get_model_materials` thiếu check `!ppMaterial`; `ivengineclient::is_screenshoting()` sai vtable index `77`.
+- **`obsidian/core/checksum_crc.h` (dòng 93–172):** `CRC32_ProcessBuffer` thiếu check `nBuffer <= 0` / null pointer (giá trị âm loop ~`2^31` lần đọc OOB).
+- **`obsidian/core/vector_math.h` (dòng 60):** Khai báo `Vector operator-(void) const;` nhưng chưa định nghĩa (lỗi linker nếu gọi).
+- **`obsidian/core/local_cvars.h` (dòng 50):** Constructor `ccvar(const char* name, ...)` gán `this->name = name` không check null.
+- **`obsidian/sdk/dt_recv.h` (dòng 19, 63):** `V_snprintf` chỉ khai báo, không định nghĩa; `DVariant()` để union payload chưa khởi tạo.
+- **`obsidian/core/types.h` (dòng 57):** `INPUT input;` trong `send_key` chưa zero-init (`INPUT input = {};`).

@@ -4,6 +4,7 @@
 #include "../sdk/game_defs.h"
 #include "../sdk/game_classes.h"
 #include "../hooks/events.h"
+#include "misc.h"
 #include "../core/settings.h"
 #include "../hooks/surface_draw.h"
 #include "../hooks/d3d_render.h"
@@ -147,6 +148,7 @@ namespace esp
 		cvector end;
 		float time;
 		color col;
+		int kind; // 0 = tracer + ring, 1 = ring only (bullet_tracers off)
 	};
 	inline std::deque<bullet_tracer_t> bullet_tracers;
 
@@ -158,10 +160,10 @@ namespace esp
 	};
 	inline std::deque<damage_indicator_t> damage_popups;
 
-	inline void add_bullet_tracer(const cvector& start, const cvector& end, color col)
+	inline void add_bullet_tracer(const cvector& start, const cvector& end, color col, int kind = 0)
 	{
 		std::lock_guard<std::mutex> lk(fx_mutex);
-		bullet_tracers.push_back({ start, end, global::realtime, col });
+		bullet_tracers.push_back({ start, end, global::realtime, col, kind });
 		while (bullet_tracers.size() > 256) bullet_tracers.pop_front();
 	}
 
@@ -207,6 +209,7 @@ namespace esp
 
 	void draw_dynamic_trail()
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		if (!sets->visuals.rainbow_trail || sets->visuals.trail_mode == 0 || !global::local || !global::local->valid())
 		{
 			local_trail.clear();
@@ -542,6 +545,62 @@ namespace esp
 		}
 	}
 
+	void draw_3d_samurai_kabuto(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
+	{
+		cvector base = head_pos + cvector(0.0f, 0.0f, 5.0f);
+		cvector crest_l = base + rotate_yaw_offset(-size * 1.4f, 0.0f, size * 0.5f, yaw_deg);
+		cvector crest_r = base + rotate_yaw_offset(size * 1.4f, 0.0f, size * 0.5f, yaw_deg);
+		cvector crest_top = base + rotate_yaw_offset(0.0f, 0.0f, size * 1.9f, yaw_deg);
+		cvector s_base, s_l, s_r, s_top;
+		if (w2s(base, s_base))
+		{
+			if (w2s(crest_l, s_l)) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_l.x, (int)s_l.y, col);
+			if (w2s(crest_r, s_r)) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_r.x, (int)s_r.y, col);
+			if (w2s(crest_top, s_top))
+			{
+				surf::prim::line((int)s_l.x, (int)s_l.y, (int)s_top.x, (int)s_top.y, col);
+				surf::prim::line((int)s_r.x, (int)s_r.y, (int)s_top.x, (int)s_top.y, col);
+				surf::prim::filled_box((int)s_top.x - 2, (int)s_top.y - 2, (int)s_top.x + 3, (int)s_top.y + 3, color(255, 255, 255, col.a));
+			}
+		}
+	}
+
+	void draw_3d_kitsune_mask(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
+	{
+		for (int side = -1; side <= 1; side += 2)
+		{
+			float s = (float)side;
+			cvector ear_b = head_pos + rotate_yaw_offset(s * size * 0.35f, 0.0f, size * 0.55f, yaw_deg);
+			cvector ear_tip = head_pos + rotate_yaw_offset(s * size * 0.55f, 0.0f, size * 1.55f, yaw_deg);
+			cvector s_b, s_t;
+			if (w2s(ear_b, s_b) && w2s(ear_tip, s_t))
+				surf::prim::line((int)s_b.x, (int)s_b.y, (int)s_t.x, (int)s_t.y, col);
+			cvector whisker_a = head_pos + rotate_yaw_offset(s * size * 0.25f, size * 0.15f, size * 0.3f, yaw_deg);
+			cvector whisker_b = head_pos + rotate_yaw_offset(s * size * 0.95f, size * 0.15f, size * 0.25f, yaw_deg);
+			cvector s_wa, s_wb;
+			if (w2s(whisker_a, s_wa) && w2s(whisker_b, s_wb))
+				surf::prim::line((int)s_wa.x, (int)s_wa.y, (int)s_wb.x, (int)s_wb.y, col.with_alpha(col.a * 3 / 4));
+		}
+	}
+
+	void draw_3d_cyber_visor(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
+	{
+		const int seg = 12;
+		cvector pts[seg]; cvector scr[seg]; bool valid[seg];
+		for (int i = 0; i < seg; i++)
+		{
+			float a = (float)i * (2.0f * (float)M_PI / (float)seg);
+			pts[i] = head_pos + rotate_yaw_offset(cosf(a) * size * 0.75f, sinf(a) * size * 0.75f, size * 0.45f, yaw_deg);
+			valid[i] = w2s(pts[i], scr[i]);
+		}
+		for (int i = 0; i < seg; i++)
+		{
+			int n = (i + 1) % seg;
+			if (valid[i] && valid[n])
+				surf::prim::line((int)scr[i].x, (int)scr[i].y, (int)scr[n].x, (int)scr[n].y, col);
+		}
+	}
+
 	void draw_3d_magic_circle(cvector origin, color col, float radius)
 	{
 		cvector ground = origin + cvector(0.0f, 0.0f, 2.0f);
@@ -617,7 +676,7 @@ namespace esp
 
 			int alpha = (int)(progress * 255.0f);
 			cvector s1, s2;
-			if (sets->visuals.bullet_tracers && w2s(bt.start, s1) && w2s(bt.end, s2))
+			if (sets->visuals.bullet_tracers && bt.kind == 0 && w2s(bt.start, s1) && w2s(bt.end, s2))
 			{
 				color col = bt.col.with_alpha(alpha);
 				surf::prim::line((int)s1.x, (int)s1.y, (int)s2.x, (int)s2.y, col);
@@ -869,6 +928,7 @@ namespace esp
 
 	void draw_sounds()
 	{
+		if (!sets->visuals.footstep_rings && !sets->visuals.sound_esp) return;
 		std::lock_guard<std::mutex> lk(server::sounds_mutex);
 		if (server::sounds.empty()) return;
 
@@ -882,11 +942,14 @@ namespace esp
 				continue;
 			}
 
-			float radius = (sets->visuals.footstep_rings ? (10.0f + delta * 45.0f) : (5.0f + delta * 15.0f));
 			int alpha_val = (int)(255.0f - (delta * 0.5f) * 255.0f);
 			if (alpha_val < 0) alpha_val = 0;
 
-			circle_3d(it->position, radius, 16.0f, it->col.with_alpha(alpha_val));
+			if (sets->visuals.footstep_rings)
+			{
+				float radius = 10.0f + delta * 45.0f;
+				circle_3d(it->position, radius, 16.0f, it->col.with_alpha(alpha_val));
+			}
 			
 			if (sets->visuals.sound_esp)
 			{
@@ -950,13 +1013,24 @@ namespace esp
 		{
 			float deg = max(1.0f, min(80.0f, sets->legit.aim.fov));
 			float radius = half_w * tanf(deg * 0.5f * ((float)M_PI / 180.0f)) / tanf(45.0f * ((float)M_PI / 180.0f));
-			draw_circle_screen(cx, cy, radius, color::lm().with_alpha(220));
+			draw_circle_screen(cx, cy, radius, sets->visuals.fov_circle_color.with_alpha(220));
 		}
 		if (sets->visuals.enabled && sets->visuals.fov_circle)
 		{
 			float deg = sets->legit.aim.fov > 0.0f ? max(1.0f, min(80.0f, sets->legit.aim.fov)) : 10.0f;
 			float radius = half_w * tanf(deg * 0.5f * ((float)M_PI / 180.0f)) / tanf(45.0f * ((float)M_PI / 180.0f));
 			draw_circle_screen(cx, cy, radius, sets->visuals.fov_circle_color.with_alpha(200));
+		}
+		if (sets->visuals.enabled && sets->visuals.hvh_indicators)
+		{
+			int ch = global::chocked_packets.load();
+			color ccol = ch > 0 ? color(255, 90, 90) : color(120, 220, 130);
+			surf::font::draw(surf::font::esp, w - 12, 10, ccol, DT_RIGHT | DT_TOP, "CHOKE %d/14%s", ch, sets->misc.fake_duck ? " | FD" : "");
+			if (sets->misc.fakelag_smart || sets->misc.fakelag_peek_only)
+			{
+				bool seen = misc::enemy_sees_local();
+				surf::font::draw(surf::font::esp, w - 12, 28, seen ? color(255, 200, 80) : color(100, 160, 220), DT_RIGHT | DT_TOP, seen ? "SMART LAG: EXPOSED" : "SMART LAG: HIDDEN");
+			}
 		}
 	}
 
@@ -983,6 +1057,7 @@ namespace esp
 		{
 			cvector next = pos + vel * dt;
 			vel.z -= 800.0f * dt;
+			bool hit_wall = false;
 			// Trace va chạm để dừng quỹ đạo
 			if (_engine_trace)
 			{
@@ -992,7 +1067,7 @@ namespace esp
 				filter.skip = global::local;
 				trace_t tr = {};
 				_engine_trace->trace_ray(ray, MASK_SOLID, &filter, &tr);
-				if (tr.fraction < 1.0f) { next = tr.endpos; }
+				if (tr.fraction < 1.0f) { next = tr.endpos; hit_wall = true; }
 			}
 			cvector scr;
 			if (w2s(next, scr))
@@ -1009,6 +1084,7 @@ namespace esp
 				}
 				last_x = x; last_y = y; have_last = true;
 			}
+			if (hit_wall) break; // dừng quỹ đạo khi chạm tường, không vẽ xuyên
 			pos = next;
 			if (step > 8 && vel.z < -900.0f) break;
 		}
@@ -1058,7 +1134,7 @@ namespace esp
 		if (!sets->visuals.enabled || !_engine || !_engine->in_game() || !_ent_list)
 			return;
 
-		if (sets->visuals.sound_esp || sets->visuals.footstep_rings || (sets->visuals.esp_filter[0] && sets->visuals.esp_show[4]))
+		if (sets->visuals.footstep_rings || sets->visuals.sound_esp)
 			draw_sounds();
 
 		draw_dynamic_trail();
@@ -1081,7 +1157,7 @@ namespace esp
 		color p_color;
 		static short alpha[65];
 
-		bool world_filters = sets->visuals.esp_filter[1] || sets->visuals.esp_filter[2] || sets->visuals.esp_filter[3] || sets->visuals.esp_filter[4] || sets->visuals.esp_filter[5] || sets->visuals.bomb_timer;
+		bool world_filters = sets->visuals.esp_filter[1] || sets->visuals.esp_filter[2] || sets->visuals.esp_filter[3] || sets->visuals.esp_filter[4] || sets->visuals.esp_filter[5] || sets->visuals.bomb_timer || sets->visuals.item_light_beams;
 		int max_clients = _engine->get_max_clients();
 		int highest_ent = _ent_list->get_highest_entity_index();
 		// #42: bỏ giới hạn cứng 512 -> dùng highest_ent + 1 (clamp 2048) để không mất entity index cao
@@ -1128,7 +1204,7 @@ namespace esp
 					continue;
 			}
 
-			if ((class_id == CPlantedC4 && (!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.head_accessory && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate && !sets->visuals.head_accessory))))
+			if ((class_id == CPlantedC4 && (!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer && !sets->visuals.item_light_beams)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate))))
 			{
 				alpha[alpha_idx] = 0;
 				continue;
@@ -1141,6 +1217,13 @@ namespace esp
 				bool has_matrix = entity->get_hitbox_matrix(matrix, global::curtime);
 				bool visible = has_matrix && box.visible(entity, matrix);
 				alpha[alpha_idx] = sets->visuals.fade ? interpolate<int>(alpha[alpha_idx], ((!sets->visuals.esp_check[0] && !visible) || dormant) ? 0 : 255, 7) : 255;
+				if (sets->visuals.fade && global::local && global::local->valid())
+				{
+					// Mờ dần theo khoảng cách thật (xa hơn -> alpha thấp hơn), tối thiểu 20%
+					float dist_fade = (entity->get_origin() - global::local->get_origin()).Length();
+					float mul = max(0.2f, min(1.0f, 1.0f - dist_fade / 4000.0f));
+					alpha[alpha_idx] = (short)(alpha[alpha_idx] * mul);
+				}
 				if (alpha[alpha_idx] == 0 && dormant && id != global::local_id) continue;
 				if (!sets->visuals.esp_check[0] && !visible && (!sets->visuals.fade || alpha[alpha_idx] == 0) && id != global::local_id) continue;
 				
@@ -1249,6 +1332,18 @@ namespace esp
 							else if (acc_mode == 5) // Cyber Cat Ears
 							{
 								draw_3d_cat_ears(head_pos, acc_col, acc_sz * 0.5f, ent_yaw);
+							}
+							else if (acc_mode == 6) // Samurai Kabuto
+							{
+								draw_3d_samurai_kabuto(head_pos, acc_col, acc_sz * 0.6f, ent_yaw);
+							}
+							else if (acc_mode == 7) // Kitsune Mask
+							{
+								draw_3d_kitsune_mask(head_pos, acc_col, acc_sz * 0.6f, ent_yaw);
+							}
+							else if (acc_mode == 8) // Cyber Visor
+							{
+								draw_3d_cyber_visor(head_pos, acc_col, acc_sz * 0.6f, ent_yaw);
 							}
 						}
 					}
@@ -1401,15 +1496,15 @@ namespace esp
 
 						if (sets->visuals.esp_show[2])
 						{
-							const char* wname = weapon->get_name().c_str();
+							std::string wname = weapon->get_name();
 							if (sets->visuals.weapon_pos == 0)
-								surf::font::draw(surf::font::esp, box.centerx, box.top - 16, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", wname);
+								surf::font::draw(surf::font::esp, box.centerx, box.top - 16, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", wname.c_str());
 							else if (sets->visuals.weapon_pos == 2)
-								surf::font::draw(surf::font::esp, box.right + 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_LEFT, "%s", wname);
+								surf::font::draw(surf::font::esp, box.right + 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_LEFT, "%s", wname.c_str());
 							else if (sets->visuals.weapon_pos == 3)
-								surf::font::draw(surf::font::esp, box.left - 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_RIGHT, "%s", wname);
+								surf::font::draw(surf::font::esp, box.left - 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_RIGHT, "%s", wname.c_str());
 							else
-								surf::font::draw(surf::font::esp, box.centerx, box.bottom + 1, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER, "%s", wname);
+								surf::font::draw(surf::font::esp, box.centerx, box.bottom + 1, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER, "%s", wname.c_str());
 						}
 					}
 				}
@@ -1422,7 +1517,8 @@ namespace esp
 				{
 					if (ap_val > 0)
 					{
-						surf::font::draw(surf::font::esp, flag_x, flag_y, color(0, 200, 255).with_alpha(alpha[alpha_idx]), NULL, "HK");
+						bool has_helmet = offsets::helmet && !IsBadReadPtr(entity, 0x10) && *(bool*)((DWORD)entity + offsets::helmet);
+						surf::font::draw(surf::font::esp, flag_x, flag_y, color(0, 200, 255).with_alpha(alpha[alpha_idx]), NULL, has_helmet ? "HK" : "K");
 						flag_y += 11;
 					}
 				}
@@ -1449,6 +1545,12 @@ namespace esp
 				{
 					static float prev_dur[65] = {};
 					static float flash_start[65] = {};
+					static float last_flash_curtime = 0.0f;
+					if (global::curtime < last_flash_curtime)
+					{
+						for (int k = 0; k < 65; k++) { prev_dur[k] = 0.0f; flash_start[k] = 0.0f; }
+					}
+					last_flash_curtime = global::curtime;
 					float flash_alpha = *(float*)((DWORD)entity + offsets::flash_max_alpha);
 					float flash_duration = *(float*)((DWORD)entity + offsets::flash_duration);
 					int fi = (id >= 0 && id < 65) ? id : 64;
@@ -1477,15 +1579,70 @@ namespace esp
 					flag_y += 11;
 				}
 
+				if (sets->visuals.hvh_indicators && id >= 0 && id < 64)
+				{
+					const resolver::state_t& rst = resolver::states[id];
+					if (rst.aa_detected)
+					{
+						const char* aa_txt = rst.aa_type == 1 ? "AA:PITCH" : (rst.aa_type == 2 ? "AA:SPIN" : "AA:MIX");
+						surf::font::draw(surf::font::esp, flag_x, flag_y, color(255, 90, 190).with_alpha(alpha[alpha_idx]), NULL, "%s", aa_txt);
+						flag_y += 11;
+					}
+					if (sets->rage.resolver_mode != 0 && fabsf(rst.resolved_delta) > 0.5f)
+					{
+						surf::font::draw(surf::font::esp, flag_x, flag_y, color(110, 220, 255).with_alpha(alpha[alpha_idx]), NULL, "RES %.0f", rst.resolved_delta);
+						flag_y += 11;
+					}
+					if (sets->legit.backtrack.show_hud && sets->legit.backtrack.enabled && sets->legit.backtrack.ticks > 0)
+					{
+						int best_age = 999;
+						for (int ti = 0; ti < legit::backtrack::kMaxTicks; ti++)
+						{
+							const crecord& rec = records[id][ti];
+							if (!rec.valid) continue;
+							int age = abs(global::cmd ? (global::cmd->tick_count - rec.tick) : 0);
+							if (age < best_age) best_age = age;
+						}
+						if (best_age < 999)
+						{
+							surf::font::draw(surf::font::esp, flag_x, flag_y, color(255, 180, 70).with_alpha(alpha[alpha_idx]), NULL, "BT -%d", best_age);
+							flag_y += 11;
+						}
+					}
+				}
+
+				if (sets->visuals.hvh_resolver_arrow && sets->rage.resolver_arrow && sets->rage.resolver_mode != 0 && id >= 0 && id < 64)
+				{
+					const resolver::state_t& rst = resolver::states[id];
+					if (rst.aa_detected || fabsf(rst.resolved_delta) > 0.5f)
+					{
+						cvector eye_pos = entity->get_eye_pos();
+						qangle eye = resolver::get_eye_angles(entity);
+						cvector s0, sf, sr;
+						bool ok0 = w2s(eye_pos, s0);
+						float yaw_res = (eye.y + rst.resolved_delta) * 0.0174532925f;
+						cvector dir_res(cosf(yaw_res), sinf(yaw_res), 0.0f);
+						if (ok0 && w2s(eye_pos + dir_res * 28.0f, sr))
+							surf::prim::line((int)s0.x, (int)s0.y, (int)sr.x, (int)sr.y, color(80, 220, 255).with_alpha(alpha[alpha_idx]));
+						if (sets->visuals.hvh_resolver_arrow && ok0)
+						{
+							float yaw_fake = eye.y * 0.0174532925f;
+							cvector dir_fake(cosf(yaw_fake), sinf(yaw_fake), 0.0f);
+							if (w2s(eye_pos + dir_fake * 28.0f, sf))
+								surf::prim::line((int)s0.x, (int)s0.y, (int)sf.x, (int)sf.y, color(255, 80, 80).with_alpha(alpha[alpha_idx]));
+						}
+					}
+				}
+
 				if (legit::backtrack::draw && sets->legit.backtrack.style[1])
 				{
 					cvector screen(0, 0, 0);
 
 					if (sets->legit.backtrack.style[3] && global::cmd && id >= 0 && id < 64 && sets->legit.backtrack.ticks > 0)
 					{
-						int ticks_c = max(1, min(14, sets->legit.backtrack.ticks));
-						int slot = ((global::cmd->tick_count % 14) - ticks_c + 1) % 14;
-						if (slot < 0) slot += 14;
+						int ticks_c = max(1, min(legit::backtrack::kMaxTicks, sets->legit.backtrack.ticks));
+						int slot = ((global::cmd->tick_count % legit::backtrack::kMaxTicks) - ticks_c + 1) % legit::backtrack::kMaxTicks;
+						if (slot < 0) slot += legit::backtrack::kMaxTicks;
 						crecord record = records[id][slot];
 						if (record.is_valid(entity) && record.have_matrix && record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, record.hitbox_matrix), screen))
 						{
@@ -1494,7 +1651,7 @@ namespace esp
 						}
 					}
 
-					if (sets->legit.backtrack.style[2] && best_record.id == id)
+					if (sets->legit.backtrack.style[2] && global::cmd && best_record.id == id)
 					{
 						if (best_record.is_valid(entity) && best_record.have_matrix && best_record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, best_record.hitbox_matrix), screen))
 						{

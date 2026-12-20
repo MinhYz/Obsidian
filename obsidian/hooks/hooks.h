@@ -291,6 +291,7 @@ namespace hooks
 		{
 			sets->menu.opened = false;
 			Menu::show_menu = false; // #53: đồng bộ 1 nguồn truth
+			if (ImGui::GetCurrentContext()) ImGui::GetIO().MouseDrawCursor = false;
 
 			if (global::key[VK_NUMPAD5])
 				sets->menu.panic = false;
@@ -430,6 +431,23 @@ namespace hooks
 			events::on_draw();
 		}
 
+		if (Menu::show_menu != sets->menu.opened)
+			sets->menu.opened = Menu::show_menu; // sync when menu closed via X button
+		static bool was_menu_open = false;
+		const bool menu_is_open = Menu::show_menu || sets->menu.opened;
+		if (menu_is_open)
+		{
+			was_menu_open = true;
+			// Free cursor clip while menu is open (engine clips cursor in fullscreen -> chuột bị kẹt/mất)
+			if (GetForegroundWindow() == (HWND)global::window.load())
+				ClipCursor(nullptr);
+		}
+		else if (was_menu_open)
+		{
+			was_menu_open = false;
+			if (ImGui::GetCurrentContext()) ImGui::GetIO().MouseDrawCursor = false;
+			SetCursor(LoadCursorA(nullptr, (const char*)32512)); // restore system arrow after software cursor
+		}
 		if (Menu::show_menu || sets->menu.opened)
 		{
 			// Lưu/tắt/khôi phục render state để menu không bạc màu/cháy sáng trên map HDR
@@ -440,6 +458,8 @@ namespace hooks
 			device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
 			device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xFFFFFFFF);
 
+			ImGuiIO& imio = ImGui::GetIO();
+			imio.MouseDrawCursor = true; // luôn vẽ con trỏ ImGui để không bị mất trong fullscreen
 			ImGui_ImplDX9_NewFrame();
 			ImGui_ImplWin32_NewFrame();
 			ImGui::NewFrame();
@@ -453,6 +473,8 @@ namespace hooks
 			device->SetRenderState(D3DRS_SRGBWRITEENABLE, old_srgb);
 			device->SetRenderState(D3DRS_COLORWRITEENABLE, old_colorwrite);
 			device->SetRenderState(D3DRS_ALPHABLENDENABLE, old_alpha);
+			if (ImGui::GetCurrentContext())
+				ImGui::GetIO().MouseDrawCursor = false;
 		}
 
 		in_endscene = false;
@@ -475,21 +497,26 @@ namespace hooks
 			ImGui_ImplDX9_InvalidateDeviceObjects();
 		d3d::font::restore();
 		auto result = o_reset(device, pp);
-		if (ImGui::GetCurrentContext())
-			ImGui_ImplDX9_CreateDeviceObjects();
-		if (d3d::device)
-			d3d::font::reset();
-		if (_surface)
-			surf::font::setup(surf::font::esp, "Gotham Pro", 17, fw_normal, ff_antialias | ff_dropshadow);
-		surf_fonts_ready = true;
-		if (d3d::device)
+		if (SUCCEEDED(result))
 		{
-			global::screen = get_screen_size();
-			if (_engine)
+			if (ImGui::GetCurrentContext())
+				ImGui_ImplDX9_CreateDeviceObjects();
+			if (d3d::device)
+				d3d::font::reset();
+			if (_surface)
 			{
-				int ew = 0, eh = 0;
-				_engine->get_screen_size(ew, eh);
-				if (ew > 0 && eh > 0) { global::screen.left = 0; global::screen.top = 0; global::screen.right = ew; global::screen.bottom = eh; }
+				surf::font::setup(surf::font::esp, "Gotham Pro", 17, fw_normal, ff_antialias | ff_dropshadow);
+				surf_fonts_ready = true;
+			}
+			if (d3d::device)
+			{
+				global::screen = get_screen_size();
+				if (_engine)
+				{
+					int ew = 0, eh = 0;
+					_engine->get_screen_size(ew, eh);
+					if (ew > 0 && eh > 0) { global::screen.left = 0; global::screen.top = 0; global::screen.right = ew; global::screen.bottom = eh; }
+				}
 			}
 		}
 
@@ -689,23 +716,16 @@ namespace hooks
 		if (!netchannel || !_engine || !_engine->in_game())
 			return o_send_datagram(netchannel, datagram);
 
-		// #19: Fake Lag / Fake Duck choke packet thật (<= 14 tick) — chỉ choke datagram unreliable
-		if (datagram == nullptr && !sets->menu.panic &&
-			(sets->misc.fakelag_enabled || sets->misc.lag_factor > 0 || sets->misc.fake_duck))
+		// #19: Fake Lag / Fake Duck choke packet thật (<= 14 tick), hoạt động với mọi datagram
+		const bool lag_feature_on = sets->misc.fakelag_enabled || sets->misc.lag_factor > 0 ||
+			sets->misc.fake_duck || sets->misc.fakelag_smart || sets->misc.fakelag_peek_only;
+		if (!sets->menu.panic && lag_feature_on && !global::sendpacket && global::chocked_packets.load() < 14)
 		{
-			static int real_choked = 0;
-			bool want_choke = !global::sendpacket;
-			if (want_choke && real_choked < 14)
-			{
-				real_choked++;
-				return 0; // thực sự không gửi packet tick này
-			}
-			if (!want_choke) real_choked = 0;
-			else real_choked = 0; // chạm trần 14 -> buộc gửi
+			return 0; // thực sự không gửi packet tick này
 		}
 
-		// #20: fake_ping chỉ áp dụng khi không có reliable data (datagram == nullptr)
-		if (datagram != nullptr || sets->misc.fake_ping == 0)
+		// #20: fake_ping wrap mọi datagram
+		if (sets->misc.fake_ping == 0)
 			return o_send_datagram(netchannel, datagram);
 
 		auto instate = netchannel->m_nInReliableState;
@@ -787,6 +807,7 @@ namespace hooks
 			{
 				legit::backtrack::clear_all();
 				legit::backtrack::best_record = legit::backtrack::crecord();
+				resolver::reset_all();
 				misc::fake_ping::clear();
 				if (netchannel)
 				{
@@ -799,7 +820,9 @@ namespace hooks
 				}
 			}
 
-			if (sets->misc.fake_ping == 0 && netchannel)
+			const bool need_net_hook = sets->misc.fake_ping > 0 || sets->misc.fakelag_enabled || sets->misc.lag_factor > 0 ||
+				sets->misc.fake_duck || sets->misc.fakelag_smart || sets->misc.fakelag_peek_only;
+			if (!need_net_hook && netchannel)
 			{
 				if (netchannel_ptr && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel == netchannel_ptr)
 					netchannel->unhook();
@@ -809,8 +832,18 @@ namespace hooks
 				netchannel_ptr = nullptr;
 				o_send_datagram = nullptr;
 			}
-			else if (sets->misc.fake_ping > 0 && !netchannel && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
+			else if (need_net_hook && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel &&
+				(!netchannel || netchannel_ptr != _clientstate->m_NetChannel))
 			{
+				if (netchannel)
+				{
+					if (netchannel_ptr && _clientstate->m_NetChannel == netchannel_ptr)
+						netchannel->unhook();
+					netchannel->abandon();
+					delete netchannel;
+					netchannel = nullptr;
+					o_send_datagram = nullptr;
+				}
 				netchannel_ptr = _clientstate->m_NetChannel;
 				netchannel = new memory::vthook((dword**)netchannel_ptr);
 				if (netchannel)
@@ -820,6 +853,8 @@ namespace hooks
 			}
 
 			misc::remove();
+			if (global::cmd && (global::cmd->buttons & IN_ATTACK) && global::local && global::local->valid())
+				esp::last_shot_eye_pos = global::local->get_eye_pos(); // #36: eye pos lúc bắn cho bullet tracer
 			if (_globals == nullptr)
 				_globals = interfaces::resolve_globals();
 			if (_globals && _globals->interval_per_tick > 0.0f)
@@ -963,7 +998,8 @@ namespace hooks
 			//cout << "cl_interp " << cl_interp->m_fValue << endl;
 
 			misc::run();
-			legit::knifebot::run();
+			if (sets->legit.knifebot || (sets->rage.enabled && sets->misc.auto_knife))
+				legit::knifebot::run();
 
 			bool shot_fired = false;
 			if (sets->rage.enabled || sets->rage.magic_bullet)
@@ -999,7 +1035,8 @@ namespace hooks
 				global::local_observed = nullptr;
 				global::cmd = nullptr;
 			}
-			global::map_changed = false;
+			// KHÔNG clear global::map_changed ở đây: endscene đặt true khi rời game và
+			// block reset đầu create_move nhánh in_game mới được phép clear nó.
 			global::sendpacket = true; // không để kẹt trạng thái choke khi chết/spectate
 			misc::draw::clear(false);
 		}
@@ -1032,6 +1069,9 @@ namespace hooks
 	{
 		// #47: Custom 3D Player Model Changer — precache qua string table + lưu/restore model index gốc
 		static std::unordered_map<int, int> saved_models;
+		static int saved_models_map = -1;
+		if (!_engine || !_engine->is_connected() || !_engine->in_game())
+			saved_models.clear(); // map change/disconnect: model index cũ không còn hợp lệ
 		auto restore_models = []()
 		{
 			if (!_ent_list) { saved_models.clear(); return; }
@@ -1235,54 +1275,36 @@ namespace hooks
 		if (o_override_view)
 			o_override_view(ecx, p_setup);
 
-		if (p_setup && _engine && _engine->in_game() && global::local && global::local->valid() && !sets->menu.panic)
+		if (p_setup && _engine && _engine->in_game() && !sets->menu.panic)
 		{
-			if (sets->visuals.fov > 0.0f)
-				p_setup->fov = sets->visuals.fov;
-
-			if (sets->misc.fake_duck)
-			{
-				p_setup->origin.z = global::local->get_origin().z + 64.0f;
-			}
-
-			// #39: reset trạng thái thirdperson khi chết/respawn/đổi map
 			static bool prev_tp_state = false;
 			static int saved_sv_cheats = -1;
-			bool alive = global::local->get_life_state() == 0;
-			bool want_tp = sets->visuals.thirdperson && alive;
-			if (!alive || global::map_changed)
+			static centity* last_tp_local = nullptr;
+			if (global::local != last_tp_local)
 			{
-				prev_tp_state = want_tp;
-				// Khôi phục sv_cheats khi chết / đổi map
-				if (!alive && saved_sv_cheats >= 0)
+				last_tp_local = global::local;
+				prev_tp_state = false; // map change / respawn / new local entity -> re-apply camera state
+			}
+			const bool local_ok = global::local && global::local->valid();
+			if (local_ok)
+			{
+				if (sets->visuals.enabled && sets->visuals.fov > 0.0f && !global::local->is_scoped())
+					p_setup->fov = sets->visuals.fov;
+
+				if (sets->misc.fake_duck && sets->misc.fake_duck_bind.is() != bind_false)
 				{
-					if (!sv_cheats && _cvar) sv_cheats = _cvar->find_var("sv_cheats");
-					if (sv_cheats && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
-						sv_cheats->m_nValue = saved_sv_cheats;
-					saved_sv_cheats = -1;
+					p_setup->origin.z = global::local->get_origin().z + 64.0f;
 				}
 			}
 
-			if (want_tp != prev_tp_state || (want_tp && !prev_tp_state))
+			const bool alive = local_ok && global::local->get_life_state() == 0;
+			const bool want_tp = sets->visuals.thirdperson && alive;
+			bool* cam_tp = (_input && !IsBadWritePtr(_input, 0xC0)) ? _input->m_fCameraInThirdPerson() : nullptr;
+			const bool engine_tp = cam_tp && *cam_tp;
+
+			if (!want_tp)
 			{
-				bypass_cheats_thirdperson();
-				if (want_tp)
-				{
-					// Spoof sv_cheats phía client = 1 để engine cho phép CAM_ToThirdPerson trên server sv_cheats 0
-					if (!sv_cheats) sv_cheats = _cvar ? _cvar->find_var("sv_cheats") : nullptr;
-					if (sv_cheats && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
-					{
-						if (saved_sv_cheats < 0) saved_sv_cheats = sv_cheats->m_nValue;
-						sv_cheats->m_nValue = 1;
-					}
-					// Gọi thẳng engine CInput::CAM_ToThirdPerson (idx 32) + lệnh console dự phòng
-					if (_input)
-					{
-						if (!IsBadWritePtr(_input, 0xC0)) _input->cam_to_third_person();
-					}
-					_engine->clientcmd_unrestricted("thirdperson");
-				}
-				else
+				if (prev_tp_state || engine_tp)
 				{
 					if (!sv_cheats && _cvar) sv_cheats = _cvar->find_var("sv_cheats");
 					if (sv_cheats && saved_sv_cheats >= 0 && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
@@ -1290,22 +1312,31 @@ namespace hooks
 						sv_cheats->m_nValue = saved_sv_cheats;
 						saved_sv_cheats = -1;
 					}
-					if (_input)
-					{
-						if (!IsBadWritePtr(_input, 0xC0)) _input->cam_to_first_person();
-					}
+					if (_input && !IsBadWritePtr(_input, 0xC0)) _input->cam_to_first_person();
 					_engine->clientcmd_unrestricted("firstperson");
 				}
-				prev_tp_state = want_tp;
+				if (cam_tp) *cam_tp = false;
+				prev_tp_state = false;
 			}
-
-			if (_input && !IsBadWritePtr(_input, 0xC0))
+			else
 			{
-				bool* cam_tp = _input->m_fCameraInThirdPerson();
-				if (cam_tp) *cam_tp = want_tp;
+				if (!prev_tp_state || !engine_tp)
+				{
+					bypass_cheats_thirdperson();
+					if (!sv_cheats) sv_cheats = _cvar ? _cvar->find_var("sv_cheats") : nullptr;
+					if (sv_cheats && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
+					{
+						if (saved_sv_cheats < 0) saved_sv_cheats = sv_cheats->m_nValue;
+						sv_cheats->m_nValue = 1;
+					}
+					if (_input && !IsBadWritePtr(_input, 0xC0)) _input->cam_to_third_person();
+					_engine->clientcmd_unrestricted("thirdperson");
+				}
+				if (cam_tp) *cam_tp = true;
+				prev_tp_state = true;
 			}
 
-			if (want_tp)
+			if (want_tp && local_ok)
 			{
 				qangle cam_angles = p_setup->angles;
 				if (sets->visuals.thirdperson_reverse)
@@ -1381,7 +1412,7 @@ namespace hooks
 	inline void handle_sound_event(int entity_index, const char* sample, const Vector* origin)
 	{
 		if (!sample || !_ent_list || !global::local || !sets->visuals.enabled) return;
-		if (!(sets->visuals.sound_esp || sets->visuals.footstep_rings || sets->visuals.esp_show[4] || sets->visuals.esp_show[5])) return;
+		if (!(sets->visuals.sound_esp || sets->visuals.footstep_rings)) return;
 		if (entity_index < 0 || entity_index >= 64 || entity_index == global::local_id) return;
 		auto player = _ent_list->get_centity(entity_index);
 		if (!player || !player->valid()) return;
@@ -1444,23 +1475,25 @@ namespace hooks
 				if (strcmp(name, "bullet_impact") == 0)
 				{
 					int userid = p_event->get_int("userid");
-					if (sets->visuals.enabled && sets->visuals.bullet_tracers && _engine && _engine->get_player_for_userid(userid) == global::local_id && global::local && global::local->valid())
+					if (sets->visuals.enabled && (sets->visuals.bullet_tracers || sets->visuals.impact_rings) && _engine && userid >= 0 && global::local_id > 0 && _engine->get_player_for_userid(userid) == global::local_id && global::local && global::local->valid())
 					{
 						cvector impact_pos(p_event->get_float("x"), p_event->get_float("y"), p_event->get_float("z"));
 						// #50: ưu tiên eye_pos lúc bắn (last_shot_eye_pos) thay vì vị trí hiện tại (trễ 1 RTT)
 						cvector eye_pos = esp::last_shot_eye_pos.IsZero() ? global::local->get_eye_pos() : esp::last_shot_eye_pos;
-						esp::add_bullet_tracer(eye_pos, impact_pos, sets->visuals.bullet_tracers_color);
+						int kind = sets->visuals.bullet_tracers ? 0 : 1; // 1 = chỉ impact ring
+						esp::add_bullet_tracer(eye_pos, impact_pos, sets->visuals.bullet_tracers_color, kind);
 					}
 				}
 				else if (strcmp(name, "player_hurt") == 0)
 				{
 					int attacker_id = _engine ? _engine->get_player_for_userid(p_event->get_int("attacker")) : 0;
-					if (sets->visuals.enabled && attacker_id == global::local_id)
+					if (sets->visuals.enabled && global::local_id > 0 && attacker_id == global::local_id)
 					{
-						esp::trigger_screen_hit_pulse();
+						if (sets->visuals.screen_hit_pulse)
+							esp::trigger_screen_hit_pulse();
 						int victim_id = _engine ? _engine->get_player_for_userid(p_event->get_int("userid")) : 0;
-						centity* victim = _ent_list ? _ent_list->get_entity(victim_id) : nullptr;
-						if (victim)
+						centity* victim = (_ent_list && victim_id > 0) ? _ent_list->get_entity(victim_id) : nullptr;
+						if (victim && sets->visuals.damage_indicator)
 						{
 							cvector hit_pos = victim->get_eye_pos();
 							int dmg = p_event->get_int("dmg_health");
@@ -1472,10 +1505,10 @@ namespace hooks
 				else if (strcmp(name, "player_death") == 0)
 				{
 					int attacker_id = _engine ? _engine->get_player_for_userid(p_event->get_int("attacker")) : 0;
-					if (sets->visuals.enabled && sets->visuals.kill_effect > 0 && attacker_id == global::local_id)
+					if (sets->visuals.enabled && sets->visuals.kill_effect > 0 && global::local_id > 0 && attacker_id == global::local_id)
 					{
 						int victim_id = _engine ? _engine->get_player_for_userid(p_event->get_int("userid")) : 0;
-						centity* victim = _ent_list ? _ent_list->get_entity(victim_id) : nullptr;
+						centity* victim = (_ent_list && victim_id > 0) ? _ent_list->get_entity(victim_id) : nullptr;
 						if (victim)
 						{
 							cvector death_pos = victim->get_origin();
@@ -1562,15 +1595,15 @@ namespace hooks
 			SetWindowLongPtr(global::window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(o_wndproc));
 
 		console::write("removing other hooks");
-		if (d3d9) d3d9->unhook();
-		if (panel) panel->unhook();
-		if (surface) surface->unhook();
-		if (client) client->unhook();
-		if (input) input->unhook();
-		if (model_render) model_render->unhook();
-		if (clientmode) clientmode->unhook();
-		if (engine_sound) engine_sound->unhook();
-		if (event_manager) event_manager->unhook();
+		if (d3d9) { d3d9->unhook(); delete d3d9; d3d9 = nullptr; }
+		if (panel) { panel->unhook(); delete panel; panel = nullptr; }
+		if (surface) { surface->unhook(); delete surface; surface = nullptr; }
+		if (client) { client->unhook(); delete client; client = nullptr; }
+		if (input) { input->unhook(); delete input; input = nullptr; }
+		if (model_render) { model_render->unhook(); delete model_render; model_render = nullptr; }
+		if (clientmode) { clientmode->unhook(); delete clientmode; clientmode = nullptr; }
+		if (engine_sound) { engine_sound->unhook(); delete engine_sound; engine_sound = nullptr; }
+		if (event_manager) { event_manager->unhook(); delete event_manager; event_manager = nullptr; }
 
 		if (netchannel)
 		{
@@ -1582,5 +1615,14 @@ namespace hooks
 			netchannel_ptr = nullptr;
 			o_send_datagram = nullptr;
 		}
+
+		d3d::font::restore();
+		if (ImGui::GetCurrentContext())
+		{
+			ImGui_ImplDX9_Shutdown();
+			ImGui_ImplWin32_Shutdown();
+			ImGui::DestroyContext();
+		}
+		ClipCursor(nullptr);
 	}
 }

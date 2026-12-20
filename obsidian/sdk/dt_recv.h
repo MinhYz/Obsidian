@@ -16,7 +16,15 @@ typedef void (*RecvVarProxyFn)(const CRecvProxyData* pData, void* pStruct, void*
 //typedef void (*DataTableRecvVarProxyFn)(const RecvProp* pProp, void** pOut, void* pData, int objectID);
 
 #define FMTFUNCTION( a, b )
-int V_snprintf(char* pDest, int destLen, const char* pFormat, ...) FMTFUNCTION(3, 4);
+inline int V_snprintf(char* pDest, int destLen, const char* pFormat, ...)
+{
+	if (!pDest || destLen <= 0 || !pFormat) return 0;
+	va_list ap;
+	va_start(ap, pFormat);
+	int r = vsnprintf(pDest, (size_t)destLen, pFormat, ap);
+	va_end(ap);
+	return r;
+}
 
 typedef enum
 {
@@ -60,8 +68,8 @@ public:
 	};
 	SendPropType	m_Type;
 
-	DVariant() { m_Type = DPT_Float; }
-	DVariant(float val) { m_Type = DPT_Float; m_Float = val; }
+	DVariant() { m_Int64 = 0; m_Type = DPT_Float; }
+	DVariant(float val) { m_Int64 = 0; m_Type = DPT_Float; m_Float = val; }
 
 	const char* ToString()
 	{

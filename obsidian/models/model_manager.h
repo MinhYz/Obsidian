@@ -16,6 +16,12 @@ namespace models
 	inline draw_execute_fn_t draw_orig = nullptr;
 	inline float base_alpha = 1.f;
 
+	namespace chams
+	{
+		inline imaterial* materials[2][2][2] = {};
+		inline void reset_flags();
+	}
+
 	// Gọi trực tiếp hàm gốc (không unhook/rehook vtable mỗi lần vẽ -> hết race condition)
 	inline void draw_execute(const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
 	{
@@ -45,19 +51,37 @@ namespace models
 			model_material->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, false);
 			model_material->set_materialvar_flag(MATERIAL_VAR_ENVMAPMODE, false);
 		}
+		chams::reset_flags(); // clear per-pass flags on shared chams/hand materials after drawing
 	}
 
 	namespace chams
 	{
-		inline imaterial* materials[2][2][2] = {};
 		inline bool show_records = false;
+
+		inline void reset_flags()
+		{
+			for (int z = 0; z < 2; z++)
+				for (int f = 0; f < 2; f++)
+					for (int sh = 0; sh < 2; sh++)
+					{
+						imaterial* m = materials[z][f][sh];
+						if (m && !m->is_error_material())
+						{
+							m->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, false);
+							m->set_materialvar_flag(MATERIAL_VAR_FLAT, false);
+							m->set_materialvar_flag(MATERIAL_VAR_IGNOREZ, false);
+						}
+					}
+		}
 
 		void apply_chams(imaterial* material, color p_color)
 		{
 			auto fcolor = p_color.divide();
 			float model_color[4]; _render_view->get_color_modulation(model_color);
 			float alpha = _render_view->get_blend();
-			if (model_color != fcolor)
+			bool color_diff = fabsf(model_color[0] - fcolor[0]) > 0.001f || fabsf(model_color[1] - fcolor[1]) > 0.001f ||
+				fabsf(model_color[2] - fcolor[2]) > 0.001f || fabsf(model_color[3] - fcolor[3]) > 0.001f;
+			if (color_diff)
 				_render_view->set_color_modulation(fcolor);
 			if (fcolor[3] != alpha)
 				_render_view->set_blend(fcolor[3] * base_alpha);
@@ -87,19 +111,22 @@ namespace models
 				cvector origin(0, 0, 0);
 
 				if (legit::backtrack::draw && sets->legit.backtrack.style[0] && global::cmd &&
-					p_info.entity_index >= 0 && p_info.entity_index < 64 && sets->legit.backtrack.ticks > 0 && offsets::tickbase)
+					p_info.entity_index >= 0 && p_info.entity_index < 65 && sets->legit.backtrack.ticks > 0 && offsets::tickbase)
 				{
 					origin = entity->get_origin();
-					int ticks_clamped = max(1, min(14, sets->legit.backtrack.ticks));
-					int slot = ((global::cmd->tick_count % 14) - ticks_clamped + 1) % 14;
-					if (slot < 0) slot += 14;
+					int ticks_clamped = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
+					int slot = ((global::cmd->tick_count % kMaxTicks) - ticks_clamped + 1) % kMaxTicks;
+					if (slot < 0) slot += kMaxTicks;
 					record = records[p_info.entity_index][slot];
 				}
 
-				bool is_flat = (sets->visuals.chams == 1);
-				bool is_wireframe = (sets->visuals.chams == 3);
+				// Map đủ 10 mode menu -> 3 thuộc tính material (flat / wireframe / shine)
+				const int cmode = sets->visuals.chams;
+				bool is_flat = (cmode == 1 || cmode == 3 || cmode == 5);
+				bool is_wireframe = (cmode == 8);
+				bool is_shine = (cmode == 2 || cmode == 6 || cmode == 7 || cmode == 9 || cmode == 10);
 				int flat_idx = is_flat ? 1 : 0;
-				int shine_idx = (sets->visuals.chams == 2) ? 1 : (sets->visuals.chams_style[1] ? 1 : 0);
+				int shine_idx = is_shine ? 1 : (sets->visuals.chams_style[1] ? 1 : 0);
 
 				imaterial* invis_mat = materials[1][flat_idx][shine_idx];
 				imaterial* vis_mat = materials[0][flat_idx][shine_idx];
@@ -199,6 +226,8 @@ namespace models
 							}
 						}
 
+						if (model_material && !model_material->is_error_material())
+							model_material->set_materialvar_flag(MATERIAL_VAR_IGNOREZ, false); // visible pass không được xuyên tường
 						imaterial* vm = sets->visuals.other_style[0] ? materials[0][0][sets->visuals.other_style[3]] : model_material;
 						if (vm)
 							apply_chams(vm, color(25 *
@@ -253,13 +282,14 @@ namespace models
 			snprintf(name, sizeof(name), "#textured_cham_material%i.vmt", id);
 			id++;
 
-			key_value* keyvalues = (key_value*)malloc(sizeof(key_value));
+			key_value* keyvalues = (key_value*)calloc(1, sizeof(key_value));
 			if (!keyvalues) return nullptr;
 			key_values::singleton()->initialize(keyvalues, (char*)baseType);
-			key_values::singleton()->load_from_buffer(keyvalues, name, material);
+			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { free(keyvalues); return nullptr; }
 
 			imaterial* created_material = _mat_sys->create_material(name, (void*)keyvalues);
 			if (!created_material) {
+				free(keyvalues);
 				return nullptr;
 			}
 			created_material->increment_reference_count();
@@ -380,13 +410,14 @@ namespace models
 			sprintf_s(name, sizeof(name), "#skin_material%i.vmt", id);
 			id++;
 
-			key_value* keyvalues = (key_value*)malloc(sizeof(key_value));
+			key_value* keyvalues = (key_value*)calloc(1, sizeof(key_value));
 			if (!keyvalues) return nullptr;
 			key_values::singleton()->initialize(keyvalues, (char*)"VertexLitGeneric");
-			key_values::singleton()->load_from_buffer(keyvalues, name, material);
+			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { free(keyvalues); return nullptr; }
 
 			imaterial* created_material = _mat_sys->create_material(name, (void*)keyvalues);
 			if (!created_material) {
+				free(keyvalues);
 				return nullptr;
 			}
 			created_material->increment_reference_count();
@@ -444,7 +475,7 @@ namespace models
 		}
 
 		// Bỏ qua local chams mặc định để không tô đè texture model anime ở Thirdperson
-		if (is_player && sets->visuals.chams > 0 && (!is_local || sets->visuals.chams_ignore_local))
+		if (is_player && sets->visuals.chams > 0 && (!is_local || !sets->visuals.chams_ignore_local))
 		{
 			chams::players::run(model_material[0], entity, state, p_info, p_custom_bone_to_world);
 		}

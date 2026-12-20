@@ -11,8 +11,26 @@ namespace memory
 	inline dword pattern(std::string moduleName, std::string pattern)
 	{
 		if (pattern.empty()) return 0;
-		const char* pat = pattern.c_str();
-		DWORD firstMatch = 0;
+		struct pat_token { BYTE byte; BYTE mask; };
+		pat_token tokens[512];
+		int ntok = 0;
+		for (size_t i = 0; i < pattern.size() && ntok < 512; )
+		{
+			char c = pattern[i];
+			if (c == ' ' || c == '\t') { i++; continue; }
+			if (c == '?')
+			{
+				tokens[ntok].byte = 0; tokens[ntok].mask = 0; ntok++;
+				i++;
+				if (i < pattern.size() && pattern[i] == '?') i++;
+				continue;
+			}
+			if (i + 1 >= pattern.size()) break;
+			tokens[ntok].byte = (BYTE)((getBits(pattern[i]) << 4) | getBits(pattern[i + 1]));
+			tokens[ntok].mask = 0xFF; ntok++;
+			i += 2;
+		}
+		if (ntok == 0) return 0;
 		HMODULE hModule = GetModuleHandleA(moduleName.c_str());
 		if (!hModule) return 0;
 		DWORD rangeStart = (DWORD)hModule;
@@ -20,29 +38,14 @@ namespace memory
 		if (!GetModuleInformation(GetCurrentProcess(), hModule, &miModInfo, sizeof(MODULEINFO)) || miModInfo.SizeOfImage == 0)
 			return 0;
 		DWORD rangeEnd = rangeStart + miModInfo.SizeOfImage;
-		for (DWORD pCur = rangeStart; pCur < rangeEnd; pCur++)
+		for (DWORD pCur = rangeStart; pCur + (DWORD)ntok <= rangeEnd; pCur++)
 		{
-			if (!*pat)
-				return firstMatch;
-
-			if (*(BYTE*)pat == '?' || *(BYTE*)pCur == getByte(pat))
+			bool match = true;
+			for (int k = 0; k < ntok; k++)
 			{
-				if (!firstMatch)
-					firstMatch = pCur;
-
-				if (!pat[2])
-					return firstMatch;
-
-				if (*(WORD*)pat == '??' || *(BYTE*)pat != '?')
-					pat += 3;
-				else
-					pat += 2;
+				if (tokens[k].mask && *(const BYTE*)(pCur + k) != tokens[k].byte) { match = false; break; }
 			}
-			else
-			{
-				pat = pattern.c_str();
-				firstMatch = 0;
-			}
+			if (match) return pCur;
 		}
 		return 0;
 	}
@@ -92,6 +95,9 @@ namespace memory
 			}
 		}
 
+		vthook(const vthook&) = delete;
+		vthook& operator=(const vthook&) = delete;
+
 		// Bỏ hook mà không ghi lại vtable vào object (dùng khi object đã bị destroy)
 		void abandon()
 		{
@@ -105,6 +111,7 @@ namespace memory
 			if (!pp_class_base || !*pp_class_base) return false;
 			if (newvt)
 			{
+				unhook(); // restore old vtable before freeing newvt so *pp_class_base never dangles
 				delete[] newvt;
 				newvt = nullptr;
 			}

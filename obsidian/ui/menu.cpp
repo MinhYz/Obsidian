@@ -1011,17 +1011,23 @@ namespace Menu
 			ImGui::SetNextItemWidth(170);
 			ImGui::Combo("Pitch Angle", &sets->rage.pitch_aa, pitch_modes, IM_ARRAYSIZE(pitch_modes));
 
-			const char* yaw_modes[] = { "Off", "Backwards (180°)", "Spinbot (360°)", "Jitter (±90°)", "Sideways (90°)" };
+			const char* yaw_modes[] = { "Off", "Backwards (180°)", "Spinbot (360°)", "Jitter (±90°)", "Sideways (90°)", "At Target", "Away From Target", "Random Jitter" };
 			ImGui::SetNextItemWidth(170);
 			ImGui::Combo("Yaw Angle", &sets->rage.yaw_aa, yaw_modes, IM_ARRAYSIZE(yaw_modes));
 
+			AnimatedSwitch("Random Jitter Amp", &sets->rage.aa_jitter_random);
+			const char* res_modes[] = { "Off", "Last Angle", "Bruteforce", "Auto" };
+			ImGui::SetNextItemWidth(170);
+			ImGui::Combo("Resolver Mode", &sets->rage.resolver_mode, res_modes, IM_ARRAYSIZE(res_modes));
+			AnimatedSwitch("Threat Priority", &sets->rage.threat_priority);
+			AnimatedSwitch("Lethal Aim", &sets->rage.lethal_aim);
 			if (sets->rage.yaw_aa == 2 || sets->rage.spinbot)
 			{
 				const char* spin_modes[] = { "Max-Speed Spin (Continuous)", "Robotic / Stepped Spin" };
 				ImGui::SetNextItemWidth(170);
 				ImGui::Combo("Spin Mode", &sets->rage.spin_mode, spin_modes, IM_ARRAYSIZE(spin_modes));
 				ImGui::SetNextItemWidth(170);
-				ImGui::SliderFloat("Spin Speed", &sets->rage.spin_speed, 5.0f, 240.0f, "%.0f deg/s");
+				ImGui::SliderFloat("Spin Speed", &sets->rage.spin_speed, 5.0f, 1440.0f, "%.0f deg/s");
 			}
 			EndGroupbox();
 		}
@@ -1041,7 +1047,11 @@ namespace Menu
 				ImGui::SetNextItemWidth(170);
 				ImGui::SliderInt("FakeLag Variance", &sets->misc.fakelag_random, 0, 8, "%d ticks");
 			}
+			AnimatedSwitch("Smart Fake Lag", &sets->misc.fakelag_smart);
+			AnimatedSwitch("Peek Only", &sets->misc.fakelag_peek_only);
 			AnimatedSwitch("Fake Duck (Crouch Peek)", &sets->misc.fake_duck);
+			AnimatedSwitch("Auto Peek / Jiggle", &sets->misc.auto_peek);
+			AnimatedSwitch("Fast Stop", &sets->misc.fast_stop);
 			EndGroupbox();
 		}
 		ImGui::EndChild();
@@ -1097,7 +1107,10 @@ namespace Menu
 			BeginGroupbox("Backtrack Engine");
 			AnimatedSwitch("Enable Backtrack", &sets->legit.backtrack.enabled);
 			ImGui::SetNextItemWidth(170);
-			ImGui::SliderInt("Backtrack Ticks", &sets->legit.backtrack.ticks, 1, 14, "%d ticks");
+			ImGui::SliderInt("Backtrack Ticks", &sets->legit.backtrack.ticks, 1, 32, "%d ticks");
+			const char* bt_sel[] = { "Closest FOV", "Max Damage", "Lethal First", "Hitchance" };
+			ImGui::SetNextItemWidth(170);
+			ImGui::Combo("BT Select", &sets->legit.backtrack.select_mode, bt_sel, IM_ARRAYSIZE(bt_sel));
 			AnimatedSwitch("Draw Backtrack Records", &sets->legit.backtrack.style[0]);
 			EndGroupbox();
 		}
@@ -1323,11 +1336,8 @@ namespace Menu
 				AnimatedSwitch("Grenades ESP", &sets->visuals.esp_filter[2]);
 				AnimatedSwitch("C4 Bomb ESP", &sets->visuals.esp_filter[4]);
 				AnimatedSwitch("Nightmode (Dark Map)", &sets->visuals.nightmode);
-				if (sets->visuals.nightmode)
-				{
-					ImGui::SetNextItemWidth(170);
-					ImGui::SliderFloat("Wall Opacity (ASUS)", &sets->visuals.asus_walls, 0.0f, 100.0f, "%.0f%%");
-				}
+				ImGui::SetNextItemWidth(170);
+				ImGui::SliderFloat("Wall Opacity (ASUS)", &sets->visuals.asus_walls, 20.0f, 100.0f, "%.0f%%");
 				EndGroupbox();
 			}
 			ImGui::EndChild();
@@ -2408,6 +2418,13 @@ namespace Menu
 
 		if (has_bind)
 		{
+			// Chỉ hiện Keybind khi feature thực sự có bind_t được code poll (tránh bind chết)
+			auto itb = nl_bind_map.find(popup_id);
+			if (!ext_bind && (itb == nl_bind_map.end() || !itb->second.ext))
+				has_bind = false;
+		}
+		if (has_bind)
+		{
 			NLBindEntry& be = NLGetBind(popup_id, title, ext_bind);
 			bool listening = (nl_listening_bind_id == popup_id);
 			int cur_vk = NLBindKey(be);
@@ -2873,17 +2890,17 @@ namespace Menu
 		dl->AddText(font, fsz, p, col, text);
 	}
 
-	// Neverlose v4 ESP Preview Style Toggles (wired to gear popups in Players tab)
-	static int   nl_esp_box_style = 0;  // 0: Neverlose, 1: Corner, 2: 3D, 3: Glass
-	static bool  nl_esp_box_fill  = true;
-	static bool  nl_esp_ammo_bar  = true;
-	static bool  nl_esp_wpn_icon  = true;
-	static float nl_chams_glow    = 1.0f;
-	static bool  nl_wpn_chams     = false;
-	static int   nl_last_chams    = 4;  // Remembers last Chams style (1..10) when toggled off/on
-	static int   nl_last_head_acc = 6;  // Remembers last Head Item (1..8) when toggled off/on
-	static int   nl_wings_style   = 0;  // 0: Demon Bat, 1: Angel Feathers, 2: Cyber Mecha, 3: Butterfly
-	static int   nl_circle_style  = 0;  // 0: Arcane Runes, 1: Pentagram Seal, 2: Cyber Tech, 3: Celestial Lotus
+	// Neverlose v4 visual styles now live in sets->visuals (persisted + used in-game)
+	#define nl_esp_box_style sets->visuals.esp_box_style
+	#define nl_esp_box_fill  sets->visuals.esp_box_fill
+	#define nl_esp_ammo_bar  sets->visuals.esp_bar[2]
+	#define nl_esp_wpn_icon  sets->visuals.esp_wpn_icon
+	#define nl_chams_glow    sets->visuals.chams_glow
+	#define nl_wpn_chams     sets->visuals.wpn_chams
+	#define nl_last_chams    sets->visuals.last_chams
+	#define nl_last_head_acc sets->visuals.last_head_acc
+	#define nl_wings_style   sets->visuals.wings_style
+	#define nl_circle_style  sets->visuals.circle_style
 
 	// Crisp 8-color Pro Chams swatch row inside gear popup
 	static void NLPopupChamsPresets(color& target, const NLPalette& p)
@@ -3278,6 +3295,21 @@ namespace Menu
 		bool in_top_switcher = (io.MousePos.y < vp_min.y + 40.0f);
 		bool vp_hovered = vp_rect.Contains(io.MousePos) && !in_top_switcher && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 		float dt = std::min(io.DeltaTime, 0.05f);
+
+		// Capture mouse drags on the 3D preview canvas so rotating the model does not move the whole ImGui window
+		{
+			ImVec2 saved_cursor = ImGui::GetCursorScreenPos();
+			const float canvas_top = vp_min.y + 40.0f;
+			const float canvas_h = vp_max.y - canvas_top;
+			if (vp_w > 1.0f && canvas_h > 1.0f)
+			{
+				ImGui::SetCursorScreenPos(ImVec2(vp_min.x, canvas_top));
+				ImGui::PushID(0x4E4C5056);
+				ImGui::InvisibleButton("##nlpv_rotate_canvas", ImVec2(vp_w, canvas_h), ImGuiButtonFlags_MouseButtonLeft);
+				ImGui::PopID();
+				ImGui::SetCursorScreenPos(saved_cursor);
+			}
+		}
 
 		// Build interactive ESP hit rects from previous frame's tight box (always exact within 1 frame)
 		float cx_mid = vp_min.x + vp_w * 0.5f;
@@ -4344,6 +4376,8 @@ namespace Menu
 			NLGetBind("NLG_Msc_Flash", "Flashlight Spam", &sets->misc.fl_spam);
 			NLGetBind("NLG_Msc_CircleStrafe", "Circle Strafe", &sets->misc.circle_strafe_bind);
 			NLGetBind("NLG_Msc_EdgeJump", "Edge Jump", &sets->misc.edge_jump_bind);
+			NLGetBind("NLG_Msc_AutoPeek", "Auto Peek", &sets->misc.auto_peek_bind);
+			NLGetBind("NLG_Rage_AADisable", "Disable AA", &sets->rage.aa_disable_bind);
 		}
 
 		// Sync Menu::is_binding_key so global shortcuts in preview_mac.cpp don't fire while binding
@@ -4769,35 +4803,38 @@ namespace Menu
 			{
 				static const char* baim_modes[] = { "Default", "Prefer", "Force" };
 				static const char* pitch_opts[] = { "Off", "Down (89)", "Up (-89)", "Zero (0)" };
-				static const char* yaw_opts[] = { "Off", "Backward", "Spinbot", "Jitter", "Sideways" };
+				static const char* yaw_opts[] = { "Off", "Backward", "Spinbot", "Jitter", "Sideways", "At Target", "Away", "Random Jitter" };
+				static const char* resolver_opts[] = { "Off", "Last Angle", "Bruteforce", "Auto" };
 				static const char* spin_opts[] = { "Max-Speed", "Stepped" };
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_rage_main", "MAIN", p, half, 5);
+				NLBeginCard("##nl_rage_main", "MAIN", p, half, 9);
 				NLToggleRow("Enabled", &sets->rage.enabled, p, nullptr, "NLG_Rage_Enabled");
 				NLToggleRow("Magic Bullet", &sets->rage.magic_bullet, p, nullptr, "NLG_Rage_Magic");
 				NLToggleRow("Silent Aim", &sets->rage.silent, p, nullptr, "NLG_Rage_Silent");
 				NLToggleRow("Automatic Fire", &sets->rage.autoshoot, p, nullptr, "NLG_Rage_AutoFire");
 				NLToggleRow("Aim Through Walls", &sets->rage.autowall, p, nullptr, "NLG_Rage_Autowall");
-				if (NLBeginGearPopup("NLG_Rage_Enabled", "Ragebot", p))
-				{
-					NLPopupDivider(p);
-					NLPopupToggle("Ignore Friends", &sets->rage.friends, p);
-					NLEndGearPopup();
-				}
+				NLComboRow("Resolver", &sets->rage.resolver_mode, resolver_opts, 4, p);
+				NLToggleRow("Per Weapon", &sets->rage.per_weapon, p);
+				NLToggleRow("Threat Priority", &sets->rage.threat_priority, p);
+				NLToggleRow("Lethal Aim", &sets->rage.lethal_aim, p);
+				if (NLBeginGearPopup("NLG_Rage_Enabled", "Ragebot", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_Magic", "Magic Bullet", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_Silent", "Silent Aim", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_AutoFire", "Automatic Fire", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_Autowall", "Aim Through Walls", p)) NLEndGearPopup();
 				NLEndCard();
 				ImGui::Dummy(ImVec2(0, 12.0f));
-				NLBeginCard("##nl_rage_sel", "SELECTION", p, half, 6);
+				NLBeginCard("##nl_rage_sel", "SELECTION", p, half, 9);
 				NLToggleRow("Head Hitbox", &sets->rage.hitbox[0], p);
 				NLToggleRow("Chest", &sets->rage.hitbox[1], p, nullptr, "NLG_Rage_BodyHit");
 				NLComboRow("Body Aim", &sets->rage.body_aim_mode, baim_modes, 3, p, "NLG_Rage_Baim");
 				NLSliderFloatRow("Hit Chance", &sets->rage.hitchance, 0.0f, 100.0f, "%.0f%%", p);
 				NLSliderFloatRow("Min Damage", &sets->rage.min_damage_visible, 1.0f, 100.0f, "%.0fhp", p, "NLG_Rage_MinDmg");
 				NLSliderFloatRow("Wall Damage", &sets->rage.min_damage_autowall, 1.0f, 100.0f, "%.0fhp", p);
+				NLSliderFloatRow("Multipoint", &sets->rage.multipoint, 0.0f, 100.0f, "%.0f%%", p);
+				NLToggleRow("Safe Point", &sets->rage.safe_point, p);
+				NLToggleRow("Wallbang Lethal", &sets->rage.wallbang_lethal, p);
 				if (NLBeginGearPopup("NLG_Rage_BodyHit", "Extra Body Hitboxes", p, false))
 				{
 					NLPopupToggle("Stomach", &sets->rage.hitbox[2], p);
@@ -4813,7 +4850,7 @@ namespace Menu
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 5);
+				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 4);
 				NLToggleRow("No Recoil", &sets->rage.no_recoil, p, nullptr, "NLG_Rage_NoRecoil");
 				NLToggleRow("No Spread", &sets->rage.no_spread, p, nullptr, "NLG_Rage_NoSpread");
 				NLToggleRow("Auto Stop", &sets->rage.autostop, p, nullptr, "NLG_Rage_AutoStop");
@@ -4825,13 +4862,19 @@ namespace Menu
 				NLEndCard();
 				ImGui::Dummy(ImVec2(0, 12.0f));
 				NLBeginCard("##nl_rage_aa", "ANTI-AIM", p, half, 6);
-				NLToggleRow("Enabled", &sets->rage.anti_aim, p, nullptr, "NLG_Rage_AA");
+				NLToggleRow("Enabled", &sets->rage.anti_aim, p, nullptr, "NLG_Rage_AA", &sets->rage.aa_disable_bind);
 				NLComboRow("Pitch", &sets->rage.pitch_aa, pitch_opts, 4, p);
-				NLComboRow("Yaw", &sets->rage.yaw_aa, yaw_opts, 5, p);
+				NLComboRow("Yaw", &sets->rage.yaw_aa, yaw_opts, 8, p);
 				NLToggleRow("Spinbot", &sets->rage.spinbot, p, nullptr, "NLG_Rage_Spin");
 				NLComboRow("Spin Mode", &sets->rage.spin_mode, spin_opts, 2, p);
-				NLSliderFloatRow("Spin Speed", &sets->rage.spin_speed, 5.0f, 240.0f, "%.0fd/s", p);
-				if (NLBeginGearPopup("NLG_Rage_AA", "Anti-Aim", p)) NLEndGearPopup();
+				NLSliderFloatRow("Spin Speed", &sets->rage.spin_speed, 5.0f, 1440.0f, "%.0fd/s", p);
+				if (NLBeginGearPopup("NLG_Rage_AA", "Anti-Aim", p, true, &sets->rage.aa_disable_bind))
+				{
+					NLPopupDivider(p);
+					NLPopupToggle("Random Jitter Amp", &sets->rage.aa_jitter_random, p);
+					NLPopupToggle("Resolver Arrow", &sets->rage.resolver_arrow, p);
+					NLEndGearPopup();
+				}
 				if (NLBeginGearPopup("NLG_Rage_Spin", "Spinbot", p)) NLEndGearPopup();
 				NLEndCard();
 				ImGui::EndGroup();
@@ -4843,9 +4886,8 @@ namespace Menu
 				static const char* silent_opts[] = { "Off", "Client", "Server", "pSilent" };
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_leg_main", "MAIN", p, half, 3);
+				NLBeginCard("##nl_leg_main", "MAIN", p, half, 2);
 				NLToggleRow("Enabled", &sets->legit.enabled, p, nullptr, "NLG_Leg_Enabled");
-				NLToggleRow("Ignore Friends", &sets->legit.friends, p);
 				NLComboRow("Silent Mode", &sets->legit.aim.silent_mode, silent_opts, 4, p);
 				if (NLBeginGearPopup("NLG_Leg_Enabled", "Legitbot", p))
 				{
@@ -4855,13 +4897,17 @@ namespace Menu
 				}
 				NLEndCard();
 				ImGui::Dummy(ImVec2(0, 12.0f));
-				NLBeginCard("##nl_leg_aim", "AIMBOT", p, half, 6);
+				static const char* smooth_curve_opts[] = { "Linear", "Fast Start", "Slow Start" };
+				NLBeginCard("##nl_leg_aim", "AIMBOT", p, half, 9);
 				NLSliderFloatRow("Field of View", &sets->legit.aim.fov, 0.5f, 25.0f, "%.1f°", p, "NLG_Leg_Fov");
 				NLSliderFloatRow("Smooth X", &sets->legit.aim.smooth[0], 1.0f, 100.0f, "%.0f", p, "NLG_Leg_Smooth");
 				NLSliderFloatRow("RCS Pitch", &sets->legit.aim.rcs[0], 0.0f, 2.0f, "%.1fx", p, "NLG_Leg_RCS");
 				NLToggleRow("Ignore Flashed", &sets->legit.aim.disable_flashed, p, nullptr, "NLG_Leg_Cond");
 				NLToggleRow("Draw FOV", &sets->legit.aim.draw_fov, p, &sets->visuals.fov_circle_color, "NLG_Leg_DrawFov");
 				NLToggleRow("Standalone RCS", &sets->legit.aim.standalone_rcs, p, nullptr, "NLG_Leg_StandaloneRCS");
+				NLToggleRow("Sticky Aim", &sets->legit.aim.sticky_aim, p);
+				NLToggleRow("Per Weapon", &sets->legit.aim.per_weapon, p, nullptr, "NLG_Leg_PerWpn");
+				NLToggleRow("Auto Stop", &sets->legit.aim.auto_stop, p);
 				if (NLBeginGearPopup("NLG_Leg_Fov", "FOV Options", p, false))
 				{
 					NLPopupCombo("FOV Mode", &sets->legit.aim.fov_selection, fov_sel_opts, 3, p);
@@ -4875,6 +4921,13 @@ namespace Menu
 					NLPopupSliderFloat("Spray Smooth", &sets->legit.aim.other_smooth[0], 1.0f, 100.0f, "%.0f", p);
 					NLPopupSliderFloat("Humanize X", &sets->legit.aim.humanize[0], 0.0f, 10.0f, "%.1f", p);
 					NLPopupSliderFloat("Humanize Y", &sets->legit.aim.humanize[1], 0.0f, 10.0f, "%.1f", p);
+					NLPopupCombo("Smooth Curve", &sets->legit.aim.smooth_curve, smooth_curve_opts, 3, p);
+					NLEndGearPopup();
+				}
+				if (NLBeginGearPopup("NLG_Leg_PerWpn", "Per Weapon & Reaction", p, false))
+				{
+					NLPopupSliderFloat("Reaction Time", &sets->legit.aim.reaction_time, 0.0f, 0.5f, "%.2fs", p);
+					NLPopupToggle("Auto Scope", &sets->legit.aim.auto_scope, p);
 					NLEndGearPopup();
 				}
 				if (NLBeginGearPopup("NLG_Leg_RCS", "Recoil & Delays", p, false))
@@ -4918,13 +4971,20 @@ namespace Menu
 					NLPopupDivider(p);
 					NLPopupToggle("Chest", &sets->legit.trigger.hitbox[1], p);
 					NLPopupToggle("Stomach", &sets->legit.trigger.hitbox[2], p);
+					NLPopupSliderFloat("Reaction", &sets->legit.trigger.reaction_time, 0.0f, 0.5f, "%.2fs", p);
+					NLPopupSliderFloat("Delay Jitter", &sets->legit.trigger.delay_jitter, 0.0f, 0.3f, "%.2fs", p);
+					NLPopupToggle("Scope Only", &sets->legit.trigger.scope_only, p);
+					NLPopupToggle("Auto Scope", &sets->legit.trigger.auto_scope, p);
 					NLEndGearPopup();
 				}
 				NLEndCard();
 				ImGui::Dummy(ImVec2(0, 12.0f));
-				NLBeginCard("##nl_leg_bt", "BACKTRACK & MELEE", p, half, 6);
+				static const char* bt_select_opts[] = { "Closest FOV", "Max Damage", "Lethal First", "Hitchance" };
+				NLBeginCard("##nl_leg_bt", "BACKTRACK & MELEE", p, half, 8);
 				NLToggleRow("Backtrack", &sets->legit.backtrack.enabled, p, nullptr, "NLG_Leg_BT");
-				NLSliderIntRow("BT Ticks", &sets->legit.backtrack.ticks, 1, 14, "%dt", p);
+				NLSliderIntRow("BT Ticks", &sets->legit.backtrack.ticks, 1, 32, "%dt", p);
+				NLComboRow("BT Select", &sets->legit.backtrack.select_mode, bt_select_opts, 4, p);
+				NLToggleRow("BT HUD", &sets->legit.backtrack.show_hud, p);
 				NLToggleRow("BT Head", &sets->legit.backtrack.hitbox[0], p);
 				NLToggleRow("BT Stomach", &sets->legit.backtrack.hitbox[2], p);
 				NLToggleRow("Knife Bot", &sets->legit.knifebot, p, nullptr, "NLG_Leg_Knife");
@@ -4933,6 +4993,7 @@ namespace Menu
 				{
 					NLPopupDivider(p);
 					NLPopupToggle("Chest", &sets->legit.backtrack.hitbox[1], p);
+					NLPopupSliderInt("Max Ticks", &sets->legit.backtrack.ticks, 1, 32, "%d", p);
 					NLEndGearPopup();
 				}
 				if (NLBeginGearPopup("NLG_Leg_Knife", "Knife Bot", p)) NLEndGearPopup();
@@ -4968,7 +5029,7 @@ namespace Menu
 				if (NLBeginGearPopup("NLG_Pl_Enabled", "Player ESP", p))
 				{
 					NLPopupDivider(p);
-					NLPopupToggle("Ignore Friends", &sets->visuals.friends, p);
+					NLPopupToggle("Draw Teammates", &sets->visuals.friends, p);
 					NLPopupToggle("Distance Fade", &sets->visuals.fade, p);
 					NLEndGearPopup();
 				}
@@ -5099,12 +5160,15 @@ namespace Menu
 			else if (nl_page == 3) // World
 			{
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_wld_cam", "VIEW & CAMERA", p, half, 5);
+				NLBeginCard("##nl_wld_cam", "VIEW & CAMERA", p, half, 8);
 				NLToggleRow("Thirdperson", &sets->visuals.thirdperson, p, nullptr, "NLG_Wld_TP");
 				NLToggleRow("TP Reverse", &sets->visuals.thirdperson_reverse, p, nullptr, "NLG_Wld_TPRev");
 				NLSliderFloatRow("TP Distance", &sets->visuals.thirdperson_dist, 40.0f, 220.0f, "%.0fu", p);
 				NLSliderFloatRow("Camera FOV", &sets->visuals.fov, 0.0f, 130.0f, "%.0f°", p);
 				NLSliderFloatRow("Viewmodel FOV", &sets->visuals.viewmodel_fov, 54.0f, 120.0f, "%.0f°", p);
+				NLToggleRow("HvH Indicators", &sets->visuals.hvh_indicators, p);
+				NLToggleRow("Resolver Arrows", &sets->visuals.hvh_resolver_arrow, p);
+				NLToggleRow("Damage Log", &sets->visuals.hvh_damage_log, p);
 				if (NLBeginGearPopup("NLG_Wld_TP", "Thirdperson", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Wld_TPRev", "TP Reverse", p)) NLEndGearPopup();
 				NLEndCard();
@@ -5123,9 +5187,13 @@ namespace Menu
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 4);
+NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 				NLToggleRow("Bullet Tracers", &sets->visuals.bullet_tracers, p, &sets->visuals.bullet_tracers_color, "NLG_Wld_Tracers");
 				NLToggleRow("Impact Rings", &sets->visuals.impact_rings, p, &sets->visuals.impact_rings_color, "NLG_Wld_Impacts");
+				{
+					static const char* kill_fx_opts[] = { "Off", "Lightning", "Blood Fountain", "Ascending Skull", "Cyber Implosion" };
+					NLComboRow("Kill Effect", &sets->visuals.kill_effect, kill_fx_opts, 5, p);
+				}
 				NLToggleRow("Footstep Rings", &sets->visuals.footstep_rings, p, nullptr, "NLG_Wld_Footsteps");
 				NLToggleRow("Hitmarker", &sets->visuals.hitmarker, p, nullptr, "NLG_Wld_Hitmarker");
 				if (NLBeginGearPopup("NLG_Wld_Tracers", "Bullet Tracers", p))
@@ -5153,12 +5221,10 @@ namespace Menu
 				}
 				NLEndCard();
 				ImGui::Dummy(ImVec2(0, 12.0f));
-				NLBeginCard("##nl_wld_hud", "HUD", p, half, 5);
+				NLBeginCard("##nl_wld_hud", "HUD", p, half, 3);
 				NLToggleRow("Bomb Timer", &sets->visuals.bomb_timer, p, nullptr, "NLG_Wld_Bomb");
 				NLToggleRow("Sound ESP", &sets->visuals.sound_esp, p, nullptr, "NLG_Wld_Sound");
 				NLToggleRow("Grenade Warning", &sets->visuals.grenade_warning, p);
-				NLToggleRow("Spectators", &sets->spec.opened, p, nullptr, "NLG_Wld_Spec");
-				NLToggleRow("Info Window", &sets->info.opened, p, nullptr, "NLG_Wld_Info");
 				if (NLBeginGearPopup("NLG_Wld_Bomb", "Bomb & Items", p))
 				{
 					NLPopupDivider(p);
@@ -5173,13 +5239,13 @@ namespace Menu
 					NLPopupColor("Arc Color", sets->visuals.grenade_trajectory_color, p);
 					NLEndGearPopup();
 				}
-				if (NLBeginGearPopup("NLG_Wld_Spec", "Spectators Window", p)) NLEndGearPopup();
-				if (NLBeginGearPopup("NLG_Wld_Info", "Info Window", p)) NLEndGearPopup();
 				NLEndCard();
 				ImGui::EndGroup();
 			}
 			else if (nl_page == 4) // Models & Skins
 			{
+				static bool nl_models_refreshed = false;
+				if (!nl_models_refreshed) { nl_models_refreshed = true; ModelMgr::RefreshDynamicModels(); }
 				static const char* hand_opts[] = { "Off", "Solid", "Metallic", "Wireframe" };
 				int model_rows = 3 + (ModelMgr::model_entries.empty() ? 0 : 1);
 
@@ -5219,7 +5285,7 @@ namespace Menu
 			else // Miscellaneous
 			{
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_msc_mov", "MOVEMENT", p, half, 7);
+				NLBeginCard("##nl_msc_mov", "MOVEMENT", p, half, 9);
 				NLToggleRow("Bunny Hop", &sets->misc.autojump, p, nullptr, "NLG_Msc_Bhop");
 				NLToggleRow("Air Strafe", &sets->misc.autostrafer, p, nullptr, "NLG_Msc_Strafe");
 				NLToggleRow("Slow Walk", &sets->misc.slow_walk, p, nullptr, "NLG_Msc_SlowWalk", &sets->misc.slow_walk_bind);
@@ -5227,6 +5293,8 @@ namespace Menu
 				NLToggleRow("Fake Duck", &sets->misc.fake_duck, p, nullptr, "NLG_Msc_FakeDuck", &sets->misc.fake_duck_bind);
 				NLToggleRow("Edge Jump", &sets->misc.edge_jump, p, nullptr, "NLG_Msc_EdgeJump", &sets->misc.edge_jump_bind);
 				NLToggleRow("Circle Strafe", &sets->misc.circle_strafe, p, nullptr, "NLG_Msc_CircleStrafe", &sets->misc.circle_strafe_bind);
+				NLToggleRow("Auto Peek / Jiggle", &sets->misc.auto_peek, p, nullptr, "NLG_Msc_AutoPeek", &sets->misc.auto_peek_bind);
+				NLToggleRow("Fast Stop", &sets->misc.fast_stop, p);
 				if (NLBeginGearPopup("NLG_Msc_Bhop", "Bunny Hop", p))
 				{
 					NLPopupDivider(p);
@@ -5243,16 +5311,20 @@ namespace Menu
 				if (NLBeginGearPopup("NLG_Msc_FakeDuck", "Fake Duck", p, true, &sets->misc.fake_duck_bind)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Msc_EdgeJump", "Edge Jump", p, true, &sets->misc.edge_jump_bind)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Msc_CircleStrafe", "Circle Strafe", p, true, &sets->misc.circle_strafe_bind)) NLEndGearPopup();
+				if (NLBeginGearPopup("NLG_Msc_AutoPeek", "Auto Peek / Jiggle", p, true, &sets->misc.auto_peek_bind)) NLEndGearPopup();
 				NLEndCard();
 				ImGui::EndGroup();
 
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_msc_net", "NETWORK & FEATURES", p, half, 7);
+				NLBeginCard("##nl_msc_net", "NETWORK & FEATURES", p, half, 10);
 				NLToggleRow("Fake Lag", &sets->misc.fakelag_enabled, p, nullptr, "NLG_Msc_FakeLag", &sets->misc.lag_spam);
 				NLSliderIntRow("Lag Limit", &sets->misc.fakelag_limit, 1, 14, "%dt", p);
 				NLSliderIntRow("Lag Random", &sets->misc.fakelag_random, 0, 8, "%dt", p);
+				NLToggleRow("Smart Fake Lag", &sets->misc.fakelag_smart, p);
+				NLToggleRow("Peek Only Lag", &sets->misc.fakelag_peek_only, p);
+				NLToggleRow("Auto Knife", &sets->misc.auto_knife, p);
 				NLSliderIntRow("Fake Ping", &sets->misc.fake_ping, 0, 200, "%dms", p);
 				NLToggleRow("Auto Pistol", &sets->misc.autopistol, p, nullptr, "NLG_Msc_AutoPistol");
 				NLToggleRow("sv_pure Bypass", &sets->misc.pure_bypass, p, nullptr, "NLG_Msc_Pure");

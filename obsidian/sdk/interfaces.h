@@ -246,10 +246,10 @@ public:
 		//return vfunc< w2s_matrix_fn >(this, 36)(this); //36 - 37
 	}
 
-	bool is_screenshoting() // Ã¯Ã®Ã·Ã¥Ã¬Ã³-Ã²Ã® Ã¢Ã±Ã¥Ã£Ã¤Ã  true (Ã±ÃªÃ®Ã°Ã¥Ã¥ Ã¢Ã±Ã¥Ã£Ã® Ã¨Ã§-Ã§Ã  Ã²Ã®Ã£Ã®, Ã·Ã²Ã® Ã½Ã²Ã® Ã­Ã®Ã­Ã±Ã²Ã¨Ã¬)
-	{ // upd. - ÃµÃ§ ÃªÃ ÃªÃ®Ã© Ã¨Ã­Ã¤Ã¥ÃªÃ±, Ã¬Ã¡ Ã½Ã²Ã®Ã£Ã® Ã¤Ã Ã¦Ã¥ Ã­Ã¥Ã²
-		typedef bool(__thiscall* is_screenshoting_fn)(void*);
-		return vfunc< is_screenshoting_fn >(this, 77)(this); // 91 //114 - 12 = 102 //91 - 12 = 79
+	bool is_screenshoting()
+	{
+		if (!this) return false;
+		return false; // unused; vtable index unverified on CS:S v92 (do not call engine blindly)
 	}
 
 	void clientcmd_unrestricted(const char* szCmdString)
@@ -429,6 +429,7 @@ public:
 	// CAM_ToThirdPerson (idx 32) set byte 0x8D = 1; CAM_ToFirstPerson (idx 33) set = 0.
 	bool* m_fCameraInThirdPerson()
 	{
+		if (!this) return nullptr;
 		return (bool*)((DWORD)this + 0x8D);
 	}
 
@@ -633,7 +634,7 @@ public:
 
 	void get_model_materials(const model_t* model, int count, imaterial** ppMaterial)
 	{
-		if (!this || !model) return;
+		if (!this || !model || !ppMaterial) return;
 		typedef void(__thiscall* get_model_materials_fn)(void*, const model_t*, int, imaterial**);
 		vfunc< get_model_materials_fn >(this, 16)(this, model, count, ppMaterial);
 	}
@@ -771,12 +772,13 @@ class itracefilter;
 class ienginetrace
 {
 public:
-	// Verified IVEngineTrace vtable idx0: GetPointContents(vecAbsPosition, contentsMask, ppEntity)
-	int get_point_contents(const Vector& vecAbsPosition, int contentsMask = 0xFFFFFFFF, void** ppEntity = nullptr)
+	// Verified IVEngineTrace vtable idx0 disasm: GetPointContents(const Vector&, IHandleEntity** ppEntity) — 2 args only!
+	// (arg2 is an OUTPUT entity pointer; engine writes to it -> passing an int mask here crashes at engine.dll+0x194615)
+	int get_point_contents(const Vector& vecAbsPosition, void** ppEntity = nullptr)
 	{
 		if (!this) return 0;
-		typedef int(__thiscall* get_point_contents_fn)(void*, const Vector&, int, void**);
-		return vfunc< get_point_contents_fn >(this, 0)(this, vecAbsPosition, contentsMask, ppEntity);
+		typedef int(__thiscall* get_point_contents_fn)(void*, const Vector&, void**);
+		return vfunc< get_point_contents_fn >(this, 0)(this, vecAbsPosition, ppEntity);
 	}
 
 	void trace_ray(const ray_t& ray, unsigned int mask, itracefilter* tracefilter, trace_t* trace)

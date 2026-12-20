@@ -41,7 +41,8 @@ namespace legit
 
 		inline void run()
 		{
-			if (!sets->legit.knifebot || !global::cmd || !global::local || !global::local->valid())
+			const bool auto_knife = sets->rage.enabled && sets->misc.auto_knife;
+			if ((!sets->legit.knifebot && !auto_knife) || !global::cmd || !global::local || !global::local->valid())
 				return;
 
 			auto weapon = global::local->get_weapon();
@@ -58,7 +59,7 @@ namespace legit
 				if (id == global::local_id) continue;
 				centity* entity = _ent_list->get_centity(id);
 				if (!entity || IsBadReadPtr(entity, sizeof(centity)) || !entity->valid() || entity->is_dormant()) continue;
-				if (!sets->legit.friends && entity->get_team() == global::local->get_team()) continue;
+				if (entity->get_team() == global::local->get_team()) continue;
 
 				// Tâm ngực/bụng thật từ hitbox matrix thay vì origin + 35 cứng (lệch khi ngồi)
 				matrix3x4_t matrix[128];

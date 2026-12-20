@@ -5,6 +5,7 @@
 #include "../core/state.h"
 #include "../core/math_utils.h"
 #include "autowall.h"
+#include "backtrack.h"
 #include "../core/utilities.h"
 #include "../sdk/network.h"
 #include <algorithm>
@@ -238,9 +239,43 @@ namespace rage
 
 		int weap_id = weapon->get_weaponid();
 
+		// Per-weapon profile overrides (local only)
+		bool hb_head_on = sets->rage.hitbox[0] != 0;
+		bool hb_chest_on = sets->rage.hitbox[1] != 0;
+		bool hb_stom_on = sets->rage.hitbox[2] != 0;
+		bool hb_arm_on = sets->rage.hitbox[3] != 0;
+		bool hb_leg_on = sets->rage.hitbox[4] != 0;
+		int baim_mode_local = sets->rage.body_aim_mode;
+		bool want_autoscope = sets->rage.autoscope;
+		const bool wpn_is_sniper = weapon->get_type() == weap_snip;
+		if (sets->rage.per_weapon)
+		{
+			if (wpn_is_sniper)
+			{
+				hb_head_on = true;
+				hb_chest_on = hb_chest_on;
+				hb_arm_on = false;
+				hb_leg_on = false;
+				want_autoscope = true;
+			}
+			else if (weapon->get_type() == weap_pistol)
+			{
+				if (!hb_head_on && !hb_chest_on) hb_chest_on = true;
+			}
+			else if (weapon->get_type() == weap_sub || weapon->get_type() == weap_rifle)
+			{
+				if (!hb_head_on && !hb_chest_on && !hb_stom_on) hb_chest_on = true;
+			}
+		}
+		const float mp_ratio = max(0.0f, min(1.0f, sets->rage.multipoint * 0.01f));
+		const float safe_hitchance = sets->rage.safe_point ? max(sets->rage.hitchance, 95.0f) : sets->rage.hitchance;
+
 		// Auto-Scope for Snipers có cooldown ~0.3s để tránh spam IN_ATTACK2 gây zoom qua lại
 		static float next_scope_time = 0.0f;
-		if (sets->rage.autoscope && weapon->get_type() == weap_snip && !global::local->is_scoped())
+		static float last_scope_curtime = 0.0f;
+		if (global::curtime < last_scope_curtime) next_scope_time = 0.0f; // map change -> curtime reset
+		last_scope_curtime = global::curtime;
+		if (want_autoscope && weapon->get_type() == weap_snip && !global::local->is_scoped())
 		{
 			if (global::curtime >= next_scope_time)
 			{
@@ -264,6 +299,7 @@ namespace rage
 		centity* best_target = nullptr;
 		cvector best_target_pos(0, 0, 0);
 		float best_priority = -999999.0f;
+		int best_target_tick = -1;
 
 		weaponinfo_t winfo = {};
 		get_weapon_info(weap_id, weapon->is_silenced(), winfo);
@@ -271,25 +307,108 @@ namespace rage
 		float min_dmg_vis = sets->rage.min_damage_visible > 0.0f ? sets->rage.min_damage_visible : 1.0f;
 		float min_dmg_aw = sets->rage.min_damage_autowall > 0.0f ? sets->rage.min_damage_autowall : 1.0f;
 
+		if (max_clients > 64) max_clients = 64;
 		for (int i = 1; i <= max_clients; i++)
 		{
 			if (i == global::local_id) continue;
 			centity* enemy = _ent_list->get_centity(i);
 			if (!enemy || IsBadReadPtr(enemy, sizeof(centity)) || !enemy->valid() || enemy->is_dormant()) continue;
-			if (!sets->rage.friends && enemy->get_team() == global::local->get_team()) continue;
+			if (enemy->get_team() == global::local->get_team()) continue; // never target teammates
 
+			resolver::update_state(i, enemy);
 			matrix3x4_t matrix[128];
 			if (!enemy->get_hitbox_matrix(matrix, global::curtime)) continue;
+
+			// ===== HvH Phase 1: Resolver / Bruteforce yaw =====
+			if (sets->rage.resolver_mode != 0)
+			{
+				resolver::state_t& rst = resolver::states[i];
+				qangle eye = resolver::get_eye_angles(enemy);
+				cvector eorg = enemy->get_origin();
+				float base_delta = resolver::yaw_norm(rst.last_valid_yaw - eye.y);
+				float face_delta = resolver::yaw_norm(calc_angle(eorg, local_eye).y - eye.y);
+				float chosen_delta = 0.0f;
+				bool use_brute = (sets->rage.resolver_mode == 2) || (sets->rage.resolver_mode == 3 && rst.aa_detected);
+				if (sets->rage.resolver_mode == 1)
+				{
+					if (fabsf(base_delta) > 4.0f) chosen_delta = base_delta;
+				}
+				else if (use_brute)
+				{
+					float deltas[12]; int nd = 0;
+					deltas[nd++] = 0.0f;
+					if (fabsf(base_delta) > 4.0f) deltas[nd++] = base_delta;
+					deltas[nd++] = face_delta;
+					deltas[nd++] = resolver::yaw_norm(face_delta + 180.0f);
+					const float bf[] = { 29.f, -29.f, 58.f, -58.f, 90.f, -90.f, 180.f };
+					for (float d : bf) if (nd < 12) deltas[nd++] = d;
+
+					matrix3x4_t tmp[128];
+					float best_score = -1.0f, best_delta = 0.0f;
+					for (int di = 0; di < nd; di++)
+					{
+						float d = deltas[di];
+						memcpy(tmp, matrix, sizeof(tmp));
+						resolver::rotate_matrix_yaw(tmp, 128, eorg, d);
+						float ds = -fabsf(d) * 0.08f;
+						auto test_pt = [&](const cvector& p, int hg)
+						{
+							if (p.IsZero()) return;
+							bool vis = is_visible(enemy, p);
+							float dmg = 0.0f;
+							if (vis)
+							{
+								dmg = (float)winfo.iDamage;
+								if (dmg <= 0.0f) dmg = 20.0f;
+								autowall::scale_damage_target(hg, dmg, enemy, autowall::get_armor_ratio(weap_id));
+							}
+							else if (sets->rage.autowall)
+								dmg = autowall::get_damage(winfo, local_eye, p, enemy, hg, weap_id);
+							else
+								return;
+							float sc = dmg * 2.5f + (vis ? 150.0f : 0.0f) + (hg == hg_head ? 60.0f : 0.0f);
+							if (sc > ds) ds = sc;
+						};
+						centity::studiohitbox_t hbs[64];
+						int nhb = enemy->get_studio_hitboxes(tmp, hbs, 64);
+						if (nhb > 0)
+						{
+							for (int hi = 0; hi < nhb; hi++)
+							{
+								int hg = hbs[hi].group;
+								if (hg == hg_head || hg == hg_chest || hg == hg_stomach)
+									test_pt(hbs[hi].center, hg);
+							}
+						}
+						else
+						{
+							test_pt(enemy->get_hitbox(hitbox_head, tmp), hg_head);
+							test_pt(enemy->get_hitbox(hitbox_chest, tmp), hg_chest);
+							test_pt(enemy->get_hitbox(hitbox_stomach, tmp), hg_stomach);
+						}
+						if (ds > best_score) { best_score = ds; best_delta = d; }
+					}
+					chosen_delta = best_score > 0.0f ? best_delta : 0.0f;
+				}
+				else if (sets->rage.resolver_mode == 3 && fabsf(base_delta) > 4.0f)
+				{
+					chosen_delta = base_delta;
+				}
+				if (fabsf(chosen_delta) > 0.05f)
+					resolver::rotate_matrix_yaw(matrix, 128, eorg, chosen_delta);
+				rst.resolved_delta = chosen_delta;
+			}
 
 			struct HitboxCandidate {
 				cvector pos;
 				int hitgroup;
 				float score_bonus;
+				int tick = -1;
 			};
 
 			std::vector<HitboxCandidate> candidates;
 
-			bool force_baim = (sets->rage.body_aim_mode == 2);
+			bool force_baim = (baim_mode_local == 2);
 			bool used_studio_hitboxes = false;
 
 			// #25: ưu tiên hitbox thật từ studiohdr_t / mstudiobbox_t (đúng cho model custom)
@@ -307,49 +426,52 @@ namespace rage
 						float bonus = 0.0f;
 						if (hg == hg_head)
 						{
-							allow = (!force_baim && sets->rage.hitbox[0]);
+							allow = (!force_baim && hb_head_on);
 							bonus = 200.0f;
 						}
 						else if (hg == hg_chest)
 						{
-							allow = (sets->rage.hitbox[1] || sets->rage.body_aim_mode > 0);
-							bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 70.0f;
+							allow = (hb_chest_on || baim_mode_local > 0);
+							bonus = (baim_mode_local >= 1) ? 240.0f : 70.0f;
 						}
 						else if (hg == hg_stomach)
 						{
-							allow = (sets->rage.hitbox[2] || sets->rage.body_aim_mode > 0);
-							bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 65.0f;
+							allow = (hb_stom_on || baim_mode_local > 0);
+							bonus = (baim_mode_local >= 1) ? 240.0f : 65.0f;
 						}
 						else if (hg == hg_leftarm || hg == hg_rightarm)
 						{
-							allow = sets->rage.hitbox[3];
+							allow = hb_arm_on;
 							bonus = 45.0f;
 						}
 						else if (hg == hg_leftleg || hg == hg_rightleg)
 						{
-							allow = sets->rage.hitbox[4];
+							allow = hb_leg_on;
 							bonus = 40.0f;
 						}
 						if (!allow) continue;
 
 						// Tâm hitbox + multipoint theo bán trục thật (không lơ lửng ngoài model)
-						candidates.push_back({ hb.center, hg, bonus });
-						const float ratios[] = { 0.55f, -0.55f };
-						for (float r : ratios)
+						candidates.push_back({ hb.center, hg, bonus, -1 });
+						if (!sets->rage.safe_point && mp_ratio > 0.01f)
 						{
-							candidates.push_back({ hb.center + hb.axis_x * r, hg, bonus - 15.0f });
-							candidates.push_back({ hb.center + hb.axis_z * r, hg, bonus - 20.0f });
-						}
-						if (hg != hg_head)
-						{
+							const float ratios[] = { mp_ratio, -mp_ratio };
 							for (float r : ratios)
-								candidates.push_back({ hb.center + hb.axis_y * r, hg, bonus - 15.0f });
+							{
+								candidates.push_back({ hb.center + hb.axis_x * r, hg, bonus - 15.0f, -1 });
+								candidates.push_back({ hb.center + hb.axis_z * r, hg, bonus - 20.0f, -1 });
+							}
+							if (hg != hg_head)
+							{
+								for (float r : ratios)
+									candidates.push_back({ hb.center + hb.axis_y * r, hg, bonus - 15.0f, -1 });
+							}
 						}
 					}
 				}
 			}
 
-			if (!used_studio_hitboxes && !force_baim && sets->rage.hitbox[0])
+			if (!used_studio_hitboxes && !force_baim && hb_head_on)
 			{
 				cvector head_center = enemy->get_hitbox(hitbox_head, matrix);
 				if (!head_center.IsZero())
@@ -366,9 +488,9 @@ namespace rage
 				if (!neck.IsZero()) candidates.push_back({ neck, hg_head, 130.0f });
 			}
 
-			if (!used_studio_hitboxes && (sets->rage.hitbox[1] || sets->rage.body_aim_mode > 0))
+			if (!used_studio_hitboxes && (hb_chest_on || baim_mode_local > 0))
 			{
-				float baim_bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 60.0f;
+				float baim_bonus = (baim_mode_local >= 1) ? 240.0f : 60.0f;
 				cvector upper_chest = enemy->get_hitbox(hitbox_upper_chest, matrix);
 				if (!upper_chest.IsZero()) candidates.push_back({ upper_chest, hg_chest, baim_bonus });
 
@@ -376,9 +498,9 @@ namespace rage
 				if (!chest.IsZero()) candidates.push_back({ chest, hg_chest, baim_bonus - 10.0f });
 			}
 
-			if (!used_studio_hitboxes && (sets->rage.hitbox[2] || sets->rage.body_aim_mode > 0))
+			if (!used_studio_hitboxes && (hb_stom_on || baim_mode_local > 0))
 			{
-				float baim_bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 60.0f;
+				float baim_bonus = (baim_mode_local >= 1) ? 240.0f : 60.0f;
 				cvector stomach = enemy->get_hitbox(hitbox_stomach, matrix);
 				if (!stomach.IsZero()) candidates.push_back({ stomach, hg_stomach, baim_bonus + 10.0f });
 
@@ -386,7 +508,7 @@ namespace rage
 				if (!pelvis.IsZero()) candidates.push_back({ pelvis, hg_stomach, baim_bonus - 20.0f });
 			}
 
-			if (!used_studio_hitboxes && sets->rage.hitbox[3])
+			if (!used_studio_hitboxes && hb_arm_on)
 			{
 				const int arm_boxes[] = { hitbox_l_up_arm, hitbox_l_low_arm, hitbox_r_up_arm, hitbox_r_low_arm };
 				for (int ab : arm_boxes)
@@ -396,7 +518,7 @@ namespace rage
 				}
 			}
 
-			if (!used_studio_hitboxes && sets->rage.hitbox[4])
+			if (!used_studio_hitboxes && hb_leg_on)
 			{
 				const int leg_boxes[] = { hitbox_l_up_leg, hitbox_l_low_leg, hitbox_r_up_leg, hitbox_r_low_leg };
 				for (int lb : leg_boxes)
@@ -406,9 +528,60 @@ namespace rage
 				}
 			}
 
+			// ===== HvH: ghi & quét Backtrack records cho ragebot =====
+			if (sets->legit.backtrack.enabled && sets->legit.backtrack.ticks > 0)
+			{
+				vector<legit::backtrack::cvecint> rec_points;
+				auto push_bt = [&](bool on, int hb_id) {
+					if (!on) return;
+					cvector p = enemy->get_hitbox(hb_id, matrix);
+					if (!p.IsZero()) rec_points.push_back({ p, hb_id });
+				};
+				if (sets->legit.backtrack.hitbox[0]) push_bt(true, hitbox_head);
+				if (sets->legit.backtrack.hitbox[1]) { push_bt(true, hitbox_upper_chest); push_bt(true, hitbox_chest); }
+				if (sets->legit.backtrack.hitbox[2]) { push_bt(true, hitbox_stomach); push_bt(true, hitbox_pelvis); }
+				if (sets->legit.backtrack.hitbox[3])
+				{
+					push_bt(true, hitbox_l_up_arm); push_bt(true, hitbox_l_low_arm);
+					push_bt(true, hitbox_r_up_arm); push_bt(true, hitbox_r_low_arm);
+				}
+				if (sets->legit.backtrack.hitbox[4])
+				{
+					push_bt(true, hitbox_l_up_leg); push_bt(true, hitbox_l_low_leg); push_bt(true, hitbox_r_up_leg); push_bt(true, hitbox_r_low_leg);
+				}
+				if (!rec_points.empty())
+					legit::backtrack::add(i, enemy, rec_points, enemy->get_origin(), matrix);
+
+				auto hb_to_hg = [](int hb_id) -> int {
+					if (hb_id == hitbox_head) return hg_head;
+					if (hb_id == hitbox_neck || hb_id == hitbox_upper_chest || hb_id == hitbox_chest) return hg_chest;
+					if (hb_id == hitbox_stomach || hb_id == hitbox_pelvis) return hg_stomach;
+					if (hb_id == hitbox_l_up_arm || hb_id == hitbox_l_low_arm) return hg_leftarm;
+					if (hb_id == hitbox_r_up_arm || hb_id == hitbox_r_low_arm) return hg_rightarm;
+					if (hb_id == hitbox_l_up_leg || hb_id == hitbox_l_low_leg) return hg_leftleg;
+					if (hb_id == hitbox_r_up_leg || hb_id == hitbox_r_low_leg) return hg_rightleg;
+					return hg_chest;
+				};
+				int max_bt = max(1, min(legit::backtrack::kMaxTicks, sets->legit.backtrack.ticks));
+				int cur_tick = global::cmd ? global::cmd->tick_count : 0;
+				for (int ti = 0; ti < legit::backtrack::kMaxTicks; ti++)
+				{
+					const legit::backtrack::crecord& rec = legit::backtrack::records[i][ti];
+					if (!rec.valid || rec.points.empty()) continue;
+					if (abs(cur_tick - rec.tick) > max_bt + 1) continue;
+					for (const auto& rp : rec.points)
+					{
+						if (rp.vector.IsZero()) continue;
+						int hg2 = hb_to_hg(rp.id);
+						candidates.push_back({ rp.vector, hg2, 100.0f, rec.tick });
+					}
+				}
+			}
+
 			float enemy_hp = (float)enemy->get_hp();
 			cvector found_target_pos(0, 0, 0);
 			float found_score = -999999.0f;
+			int found_tick = -1;
 
 			for (const auto& cand : candidates)
 			{
@@ -420,10 +593,11 @@ namespace rage
 					autowall::scale_damage_target(cand.hitgroup, dmg, enemy, autowall::get_armor_ratio(weap_id));
 					if (dmg < min_dmg_vis && dmg < enemy_hp) continue;
 				}
-				else if (sets->rage.autowall)
+				else if (sets->rage.autowall && !sets->rage.safe_point)
 				{
 					dmg = autowall::get_damage(winfo, local_eye, cand.pos, enemy, cand.hitgroup, weap_id);
 					if (dmg < min_dmg_aw && dmg < enemy_hp) continue;
+					if (sets->rage.wallbang_lethal && dmg < enemy_hp) continue;
 				}
 				else
 				{
@@ -431,7 +605,7 @@ namespace rage
 				}
 
 				// Hit chance bằng seed sampling (CS:S v92 polar spread) khi bật hitchance
-				if (sets->rage.hitchance > 0.0f)
+				if (safe_hitchance > 0.0f)
 				{
 					float dist = (cand.pos - local_eye).Length();
 					if (dist > 1.0f)
@@ -460,53 +634,51 @@ namespace rage
 							if (acosf(cosang) <= max_ang) hits++;
 						}
 						float hc = (float)hits * 100.0f / (float)samples;
-						if (hc < sets->rage.hitchance) continue;
+						if (hc < safe_hitchance) continue;
 					}
 				}
 
 				// Pick highest damage + hitbox priority (plus lethal bonus) instead of breaking on 1 HP
-				float lethal_bonus = (dmg >= enemy_hp) ? 500.0f : 0.0f;
+				float lethal_bonus = (dmg >= enemy_hp) ? (sets->rage.lethal_aim ? 1800.0f : 500.0f) : (sets->rage.lethal_aim ? -120.0f : 0.0f);
 				float score = cand.score_bonus + dmg * 2.5f + lethal_bonus + (vis ? 120.0f : 0.0f);
 				if (score > found_score)
 				{
 					found_score = score;
 					found_target_pos = cand.pos;
+					found_tick = cand.tick;
 				}
 			}
 
 			if (found_target_pos.IsZero()) continue;
 
 			float dist = (found_target_pos - local_eye).Length();
-			float priority = found_score - (dist * 0.15f) - (enemy_hp * 1.5f);
+			float threat_bonus = 0.0f;
+			if (sets->rage.threat_priority)
+			{
+				qangle eeye = resolver::get_eye_angles(enemy);
+				cvector efwd;
+				anglevectors(eeye, &efwd);
+				cvector to_me = local_eye - enemy->get_eye_pos();
+				VectorNormalize(to_me);
+				float aim_dot = efwd.Dot(to_me);
+				if (aim_dot > 0.45f) threat_bonus = 180.0f + aim_dot * 180.0f;
+				if (enemy->is_scoped()) threat_bonus += 60.0f;
+			}
+			float priority = found_score - (dist * 0.15f) - (enemy_hp * 1.5f) + threat_bonus;
 
 			if (priority > best_priority)
 			{
 				best_priority = priority;
 				best_target = enemy;
 				best_target_pos = found_target_pos;
+				best_target_tick = found_tick;
 			}
 		}
 
 		if (best_target && !best_target_pos.IsZero())
 		{
-			// Bù chuyển động mục tiêu theo ping + lerp (dự đoán vị trí - predicted position)
-			{
-				float lat = 0.0f;
-				if (_clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
-				{
-					INetChannelInfo* ni = (INetChannelInfo*)_clientstate->m_NetChannel;
-					lat = ni->GetAvgLatency(0) * 0.5f;
-				}
-				float lead = max(0.0f, min(0.25f, lat + get_lerp_time()));
-				cvector vel = best_target->get_velocity();
-				if (vel.LengthSqr() > 1.0f && vel.LengthSqr() < 250000.0f)
-				{
-					cvector predicted = best_target_pos + vel * lead;
-					if (predicted.IsValid() && !predicted.IsZero())
-						best_target_pos = predicted;
-				}
-			}
-
+			// Không cộng thêm velocity extrapolation ở đây: tick_count phía dưới đã gửi vị trí
+			// cho server lag-comp rewind về đúng hitbox tại tick đó (tránh lệch kép).
 			qangle aim_angle = calc_angle(local_eye, best_target_pos);
 			normalize_angles(aim_angle);
 
@@ -517,12 +689,19 @@ namespace rage
 			if (!sets->rage.silent && _engine)
 				_engine->set_viewangles(aim_angle);
 
-			// Lag compensation backtrack tick count using real cvar lerp
-			float sim_time = best_target->get_simulation_time();
-			if (sim_time > 0.0f && _globals && _globals->interval_per_tick > 0.0f)
+			// Lag compensation: ưu tiên backtrack tick đã chọn, fallback tick hiện tại theo lerp
+			if (best_target_tick >= 0)
 			{
-				float lerp = get_lerp_time();
-				global::cmd->tick_count = (int)(0.5f + (sim_time + lerp) / _globals->interval_per_tick);
+				global::cmd->tick_count = best_target_tick;
+			}
+			else
+			{
+				float sim_time = best_target->get_simulation_time();
+				if (sim_time > 0.0f && _globals && _globals->interval_per_tick > 0.0f)
+				{
+					float lerp = get_lerp_time();
+					global::cmd->tick_count = (int)(0.5f + (sim_time + lerp) / _globals->interval_per_tick);
+				}
 			}
 
 			if (sets->rage.autostop)
@@ -557,7 +736,9 @@ namespace rage
 		if (!global::cmd || !global::local || !global::local->valid())
 			return;
 
-		if (global::cmd->buttons & (IN_ATTACK | IN_USE))
+		if (sets->rage.aa_disable_bind.key > 0 && sets->rage.aa_disable_bind.is() == bind_true)
+			return;
+		if (global::cmd->buttons & (IN_ATTACK | IN_USE | IN_RELOAD))
 			return;
 
 		// Không phá leo thang / noclip / ném lựu đạn
@@ -582,14 +763,21 @@ namespace rage
 		// 2. Yaw Anti-Aim — ưu tiên Spinbot trước Backwards để không bị đè tắt
 		static float spin_angle = 0.0f;
 		static int step_ticks = 0;
+		static int last_spin_mode = -1;
 
 		if (sets->rage.yaw_aa == 2 || sets->rage.spinbot) // Spinbot: 2 mode
 		{
-			float speed = sets->rage.spin_speed > 0.f ? sets->rage.spin_speed : 25.0f; // deg/s
+			if (last_spin_mode != sets->rage.spin_mode)
+			{
+				last_spin_mode = sets->rage.spin_mode;
+				step_ticks = 0;
+				spin_angle = global::cmd->viewangles.y;
+			}
+			float speed = sets->rage.spin_speed > 0.f ? sets->rage.spin_speed : 540.0f; // deg/s
 			if (sets->rage.spin_mode == 1)
 			{
-				// Robotic / Stepped Spin: giữ góc cố định ~10 tick (~150ms) rồi nhảy nấc 90°
-				if (++step_ticks >= 10)
+				// Robotic / Stepped Spin: giữ góc cố định ~8 tick (~120ms) rồi nhảy nấc 90°
+				if (++step_ticks >= 8)
 				{
 					step_ticks = 0;
 					spin_angle += 90.0f;
@@ -602,7 +790,6 @@ namespace rage
 				// Max-Speed Spin: cộng theo deg/s * interval_per_tick, tránh bước chia hết 360 (aliasing)
 				float dt = (_globals && _globals->interval_per_tick > 0.0005f) ? _globals->interval_per_tick : 0.015f;
 				float step = speed * dt;
-				// tránh các bước gây aliasing với tickrate 66Hz
 				const float bad_steps[] = { 30.0f, 45.0f, 60.0f, 72.0f, 90.0f, 120.0f, 180.0f };
 				for (float b : bad_steps)
 				{
@@ -622,11 +809,50 @@ namespace rage
 		{
 			static bool jitter_flip = false;
 			jitter_flip = !jitter_flip;
-			global::cmd->viewangles.y += jitter_flip ? 90.0f : -90.0f;
+			float amp = 90.0f;
+			if (sets->rage.aa_jitter_random)
+			{
+				amp = 45.0f + (float)(rand() % 46); // 45..90 deg random amplitude
+			}
+			global::cmd->viewangles.y += jitter_flip ? amp : -amp;
 		}
 		else if (sets->rage.yaw_aa == 4) // Sideways (90°)
 		{
 			global::cmd->viewangles.y += 90.0f;
+		}
+		else if (sets->rage.yaw_aa == 5 || sets->rage.yaw_aa == 6) // At target / Away from target
+		{
+			// Tìm địch gần nhất còn sống
+			centity* nearest = nullptr;
+			float best_d2 = 1e18f;
+			cvector my_org = global::local->get_origin();
+			int max_cl = _engine ? _engine->get_max_clients() : 0;
+			if (max_cl > 64) max_cl = 64;
+			for (int i = 1; i <= max_cl && _ent_list; i++)
+			{
+				if (i == global::local_id) continue;
+				centity* e = _ent_list->get_centity(i);
+				if (!e || !e->valid() || e->is_dormant()) continue;
+				if (e->get_team() == global::local->get_team()) continue;
+				cvector d = e->get_origin() - my_org;
+				float d2 = d.LengthSqr();
+				if (d2 < best_d2) { best_d2 = d2; nearest = e; }
+			}
+			float yaw = global::cmd->viewangles.y;
+			if (nearest)
+			{
+				cvector d = nearest->get_origin() - my_org;
+				yaw = atan2f(d.y, d.x) * 57.2957795f;
+				if (sets->rage.yaw_aa == 6) yaw += 180.0f;
+			}
+			global::cmd->viewangles.y = yaw;
+		}
+		else if (sets->rage.yaw_aa == 7) // Random jitter
+		{
+			static bool flip = false;
+			flip = !flip;
+			float amp = 40.0f + (float)(rand() % 50); // 40..90
+			global::cmd->viewangles.y += flip ? amp : -amp;
 		}
 
 		normalize_angles(global::cmd->viewangles);

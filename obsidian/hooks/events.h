@@ -7,6 +7,29 @@
 #include "d3d_render.h"
 namespace events
 {
+	namespace hvh_log
+	{
+		struct entry_t { char text[96]; float time; bool incoming; };
+		inline entry_t entries[8];
+		inline int count = 0;
+		inline std::mutex log_mutex;
+
+		inline void add(bool incoming, int dmg, int hitgroup, const char* weapon)
+		{
+			std::lock_guard<std::mutex> lk(log_mutex);
+			if (count >= 8)
+			{
+				for (int i = 1; i < 8; i++) entries[i - 1] = entries[i];
+				count = 7;
+			}
+			const char* hg = hitgroup == 1 ? "HEAD" : (hitgroup == 2 ? "CHEST" : (hitgroup == 3 ? "STOM" : (hitgroup >= 4 && hitgroup <= 5 ? "ARM" : "LEG")));
+			entry_t& e = entries[count++];
+			snprintf(e.text, sizeof(e.text), "%s %d (%s) [%s]", incoming ? "IN " : "OUT", dmg, hg, weapon ? weapon : "");
+			e.time = global::realtime;
+			e.incoming = incoming;
+		}
+	}
+
 	namespace hitmarker
 	{
 		inline int damage_did = 0;
@@ -14,6 +37,7 @@ namespace events
 		inline int killstreak = 0;
 		inline int killstreak2 = 0;
 		inline str text = "KILLED";
+		inline std::mutex text_mutex;
 		inline float timer = 0.f;
 		inline float kill_timer = 0.f;
 
@@ -29,14 +53,28 @@ namespace events
 			if (!_engine)
 				return;
 
-			health_left = event->get_int("health");
-			if (_engine->get_player_for_userid(event->get_int("userid")) == global::local_id && health_left == 0)
+			int att_id = _engine->get_player_for_userid(event->get_int("attacker"));
+			int vic_id = _engine->get_player_for_userid(event->get_int("userid"));
+			if (sets->visuals.enabled && sets->visuals.hvh_damage_log)
+			{
+				int dmg_hp = event->get_int("dmg_health");
+				int hg_id = event->get_int("hitgroup");
+				const char* wpn = event->get_string("weapon");
+				if (dmg_hp > 0 && global::local_id > 0)
+				{
+					if (att_id == global::local_id && vic_id > 0 && vic_id != global::local_id) hvh_log::add(false, dmg_hp, hg_id, wpn);
+					else if (vic_id > 0 && vic_id == global::local_id) hvh_log::add(true, dmg_hp, hg_id, wpn);
+				}
+			}
+			if (global::local_id > 0 && vic_id == global::local_id && event->get_int("health") == 0)
 			{
 				killstreak = 0;
 			}
 
-			if (_engine->get_player_for_userid(event->get_int("attacker")) != global::local_id)
+			if (global::local_id <= 0 || att_id != global::local_id)
 				return;
+
+			health_left = event->get_int("health");
 
 			if (sets->misc.killshot && health_left == 0)
 			{
@@ -57,11 +95,16 @@ namespace events
 					const char* weapon = event->get_string("weapon");
 					if (!weapon)
 						weapon = "";
-					if (strstr(weapon, "knife")) text = "KNIFED";
-					else if (event->get_int("hitgroup") == 1) text = "HEADSHOT";
-					else if (strstr(weapon, "grenade") || strstr(weapon, "flash")) text = "GRENADE";
-					else text = "KILLED";
-					if (killstreak > 1) text += " X" + std::to_string(killstreak);
+					str new_text;
+					if (strstr(weapon, "knife")) new_text = "KNIFED";
+					else if (event->get_int("hitgroup") == 1) new_text = "HEADSHOT";
+					else if (strstr(weapon, "grenade") || strstr(weapon, "flash")) new_text = "GRENADE";
+					else new_text = "KILLED";
+					if (killstreak > 1) new_text += " X" + std::to_string(killstreak);
+					{
+						std::lock_guard<std::mutex> lk(text_mutex);
+						text = new_text;
+					}
 					kill_timer = global::realtime + 3.f;
 				}
 				legit::aimbot::kill_delay = sets->legit.aim.kill_delay != 0.f ? global::curtime + sets->legit.aim.kill_delay : 0.f;
@@ -104,12 +147,19 @@ namespace events
 				timer = 0.f;
 			}
 
-			if ((kill_timer - global::realtime + 0.1f) > 0.f)
+			if ((kill_timer - global::realtime) > 0.f)
 			{
-				float percent = kill_timer - global::realtime + 1.f;
-				int alpha = (int)(127.f * percent);
-				int y = (int)((centery / 10.f * percent) - (centery / 4.f));
-				d3d::font::draw(d3d::font::hitmarker_big, centerx, y, color(255, 20, 20, alpha), DT_CENTER | DT_VCENTER, "%s", text.c_str());
+				// frac: 1.0 lúc vừa kill -> 0.0 khi hết 3s, dùng cho cả vị trí bay lên và alpha
+				float frac = max(0.0f, min(1.0f, (kill_timer - global::realtime) / 3.f));
+				int alpha = (int)(255.f * frac);
+				float yf = (float)centery - (centery * 0.25f) * (1.0f - frac) * 0.35f; // trôi nhẹ lên trên, không ra mép
+				int y = (int)yf;
+				str text_snapshot;
+				{
+					std::lock_guard<std::mutex> lk(text_mutex);
+					text_snapshot = text;
+				}
+				d3d::font::draw(d3d::font::hitmarker_big, centerx, y, color(255, 20, 20, alpha), DT_CENTER | DT_VCENTER, "%s", text_snapshot.c_str());
 			}
 			else
 			{
@@ -176,6 +226,10 @@ namespace events
 			hitmarker::timer = hitmarker::kill_timer = bomb_timer::defuse_time = bomb_timer::explosion_time = legit::aimbot::kill_delay = 0.f;
 			bomb_timer::planted = false;
 			{
+				std::lock_guard<std::mutex> lk(hvh_log::log_mutex);
+				hvh_log::count = 0;
+			}
+			{
 				std::lock_guard<std::mutex> lk(server::sounds_mutex);
 				server::sounds.clear();
 			}
@@ -189,5 +243,25 @@ namespace events
 	{
 		hitmarker::on_draw();
 		bomb_timer::on_draw();
+		if (sets->visuals.enabled && sets->visuals.hvh_indicators && sets->visuals.hvh_damage_log)
+		{
+			int y = 240;
+			hvh_log::entry_t snapshot[8];
+			int snap_count = 0;
+			{
+				std::lock_guard<std::mutex> lk(hvh_log::log_mutex);
+				snap_count = hvh_log::count < 8 ? hvh_log::count : 8;
+				for (int i = 0; i < snap_count; i++) snapshot[i] = hvh_log::entries[i];
+			}
+			for (int i = 0; i < snap_count; i++)
+			{
+				float age = global::realtime - snapshot[i].time;
+				if (age < 0.0f || age > 4.0f) continue;
+				int alpha = (int)(255.0f * max(0.0f, 1.0f - age / 4.0f));
+				color c = snapshot[i].incoming ? color(255, 80, 80, alpha) : color(120, 255, 140, alpha);
+				d3d::font::draw(d3d::font::hitmarker_small, 20, y, c, NULL, "%s", snapshot[i].text);
+				y += 18;
+			}
+		}
 	}
 }

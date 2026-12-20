@@ -88,17 +88,52 @@ namespace legit
 			if (!sets->legit.trigger._enabled || !global::local || !global::cmd || !weapon_can_trigger() || (bind != bind_no_key && bind != bind_true) || global::weapon->next_primary_attack() > global::curtime)
 				return;
 
-			trace_t trace = {};
-			trace_forward(global::cmd->viewangles + (global::local->get_punch() * 2.f), global::local->get_eye_pos(), global::local, &trace, 8192.f);
-
-			if (!trace.m_pEnt || !trace.m_pEnt->valid() || trace.m_pEnt->get_class_id() != get_ccsplayer_class_id() || (!sets->legit.friends && trace.m_pEnt->get_team() == global::local->get_team()) || trace.allsolid || !valid_hitbox(trace.hitgroup))
+			const bool is_sniper = global::weapon && global::weapon->get_type() == weap_snip;
+			if (sets->legit.trigger.scope_only && is_sniper && !global::local->is_scoped())
+				return;
+			if (sets->legit.trigger.auto_scope && is_sniper && !global::local->is_scoped())
 			{
-				timer = 0.f;
+				static float next_scope = 0.0f;
+				static float last_scope_curtime = 0.0f;
+				if (global::curtime < last_scope_curtime) next_scope = 0.0f;
+				last_scope_curtime = global::curtime;
+				if (global::curtime >= next_scope)
+				{
+					global::cmd->buttons |= IN_ATTACK2;
+					next_scope = global::curtime + 0.25f;
+				}
 				return;
 			}
 
-			if (timer == 0.f && sets->legit.trigger.delay != 0.f)
-				timer = global::curtime + sets->legit.trigger.delay;
+			trace_t trace = {};
+			trace_forward(global::cmd->viewangles + (global::local->get_punch() * 2.f), global::local->get_eye_pos(), global::local, &trace, 8192.f);
+
+			static DWORD last_target = 0;
+			static float target_seen_at = 0.0f;
+
+			if (!trace.m_pEnt || !trace.m_pEnt->valid() || trace.m_pEnt->get_class_id() != get_ccsplayer_class_id() || (trace.m_pEnt->get_team() == global::local->get_team()) || trace.allsolid || !valid_hitbox(trace.hitgroup))
+			{
+				timer = 0.f;
+				last_target = 0;
+				return;
+			}
+
+			DWORD cur_target = (DWORD)trace.m_pEnt;
+			if (cur_target != last_target)
+			{
+				last_target = cur_target;
+				target_seen_at = global::curtime;
+			}
+			if (sets->legit.trigger.reaction_time > 0.0f && (global::curtime - target_seen_at) < sets->legit.trigger.reaction_time)
+				return;
+
+			if (timer == 0.f)
+			{
+				float d = sets->legit.trigger.delay;
+				if (sets->legit.trigger.delay_jitter > 0.0f)
+					d += ((float)(rand() % 1001) / 1000.0f - 0.5f) * sets->legit.trigger.delay_jitter;
+				if (d > 0.0f) timer = global::curtime + d;
+			}
 
 			if (timer <= global::curtime)
 			{

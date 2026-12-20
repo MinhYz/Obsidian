@@ -92,7 +92,9 @@ inline CRC32_t	CRC32_GetTableEntry(unsigned int slot)
 
 inline void CRC32_ProcessBuffer(CRC32_t* pulCRC, const void* pBuffer, int nBuffer)
 {
+	if (!pulCRC) return;
 	CRC32_t ulCrc = *pulCRC;
+	if (nBuffer <= 0 || !pBuffer) { *pulCRC = ulCrc; return; }
 	unsigned char* pb = (unsigned char*)pBuffer;
 	unsigned int nFront;
 	int nMain;

@@ -27,6 +27,7 @@ namespace legit
 		float best_fov = 180.f;
 		//int best_bone = -1;
 		int best_id = -1;
+		int sticky_target_id = -1;
 		bool undo = false;
 		//bool smac_delay = false;
 
@@ -63,11 +64,11 @@ namespace legit
 		void check_backtrack(int player_id, bool check_visibility, bool check_penetration, float* fov, int* bone_id, int* tick, centity* entity, qangle* angle, short* best_priority, cvector* point)
 		{
 			if (player_id < 0 || player_id >= 64 || !global::cmd) return;
-			int max_ticks = max(1, min(14, sets->legit.backtrack.ticks));
+			int max_ticks = max(1, min(backtrack::kMaxTicks, sets->legit.backtrack.ticks));
 			if (sets->legit.backtrack.enabled && !points.empty() && !sets->misc.antismac)
 			{
 				// records lưu theo slot rec_tick % 14 -> quét đủ 14 slot, lọc theo ticks
-				for (int id = 0; id < 14; id++)
+				for (int id = 0; id < backtrack::kMaxTicks; id++)
 				{
 					if (!backtrack::records[player_id][id].valid) continue;
 					auto record = &backtrack::records[player_id][id];
@@ -122,6 +123,13 @@ namespace legit
 			{
 				float dist = (entity->get_origin() - global::local->get_origin()).Length();
 				base *= 1.0f + min(1.0f, dist / 2000.0f) * 0.5f;
+			}
+			if (sets->legit.aim.per_weapon && global::weapon)
+			{
+				int wt = global::weapon->get_type();
+				if (wt == weap_snip) base *= 0.80f;
+				else if (wt == weap_pistol) base *= 1.25f;
+				else if (wt == weap_sub) base *= 1.08f;
 			}
 			return base;
 		}
@@ -251,7 +259,9 @@ namespace legit
 
 		inline bool should_aim()
 		{
-			return (!points.empty() && global::weapon && global::cmd && global::local && global::weapon->get_weaponid() != weapon_knife && ((cvar(ragemode).value && sets->rage.autoshoot) || (global::cmd->buttons & IN_ATTACK)) && best_id != -1 && get_smooth_ready() && global::weapon->get_clip1() > 0);
+			const bool hold_key = (sets->legit.aim.aim_usage == 1) && (global::key[VK_LBUTTON] || global::key[VK_RBUTTON]);
+			const bool usage_allows = (sets->legit.aim.aim_usage == 0) || hold_key || ((global::cmd && (global::cmd->buttons & IN_ATTACK)) != 0);
+			return (!points.empty() && global::weapon && global::cmd && global::local && global::weapon->get_weaponid() != weapon_knife && ((cvar(ragemode).value && sets->rage.autoshoot) || usage_allows) && best_id != -1 && get_smooth_ready() && global::weapon->get_clip1() > 0);
 		}
 
 		inline bool aim_allowed_by_usage()
@@ -276,7 +286,10 @@ namespace legit
 			float sm = fmin(fmax(sets->legit.aim.smooth[axis], 0.f), 100.f);
 			// 0..100 -> hệ số (0.02..1.0), không bao giờ chạm 0
 			float base = 1.f - (sm / 101.f);
-			return fmin(fmax(base + humanize(axis), 0.02f), 1.f);
+			base = fmax(0.02f, base + humanize(axis));
+			if (sets->legit.aim.smooth_curve == 1) base = powf(base, 0.70f); // Fast start (ease-out)
+			else if (sets->legit.aim.smooth_curve == 2) base = powf(base, 1.35f); // Slow start (ease-in)
+			return fmin(fmax(base, 0.02f), 1.f);
 		}
 
 		inline bool get_smooth_ready()
@@ -298,6 +311,9 @@ namespace legit
 			// Theo dõi flash bằng mốc thời gian kết thúc (m_flFlashDuration không tự giảm trong CS:S)
 			static float last_flash_dur = 0.0f;
 			static float flash_end_time = 0.0f;
+			static float last_flash_curtime = 0.0f;
+			if (global::curtime < last_flash_curtime) { last_flash_dur = 0.0f; flash_end_time = 0.0f; } // map change
+			last_flash_curtime = global::curtime;
 			if (global::local)
 			{
 				float dur = global::local->get_flash_duration();
@@ -358,10 +374,12 @@ namespace legit
 			}
 
 			float fov_lim = effective_fov(entity);
-			if (!cvar(ragemode).value && fov <= fov_lim && fov <= best_fov)
+			float fov_eff = fov;
+			if (sets->legit.aim.sticky_aim && id == sticky_target_id && fov <= fov_lim * 1.25f)
+				fov_eff *= 0.55f;
+			if (!cvar(ragemode).value && fov <= fov_lim && fov_eff <= best_fov)
 			{
-				//best_bone = bone_id;
-				best_fov = fov;
+				best_fov = fov_eff;
 				best_id = id;
 			}
 			else if (cvar(ragemode).value && fov <= fov_lim && (dist = (point - global::local->get_origin()).Length()) <= best_fov)
@@ -385,7 +403,35 @@ namespace legit
 
 			global::weapon->update_acc_penalty();
 
+			if (sets->legit.aim.auto_scope && global::weapon && global::weapon->get_type() == weap_snip && global::local && !global::local->is_scoped())
+			{
+				static float next_legit_scope = 0.0f;
+				static float last_scope_curtime = 0.0f;
+				if (global::curtime < last_scope_curtime) next_legit_scope = 0.0f;
+				last_scope_curtime = global::curtime;
+				if (global::curtime >= next_legit_scope)
+				{
+					global::cmd->buttons |= IN_ATTACK2;
+					next_legit_scope = global::curtime + 0.25f;
+				}
+				return;
+			}
 			if (best_id < 0 || best_id >= 64 || !_ent_list || !_engine) { drop(); return; }
+
+			// Reaction time & sticky target
+			static int reaction_target = -1;
+			static float reaction_started = 0.0f;
+			static float last_react_curtime = 0.0f;
+			if (global::curtime < last_react_curtime) { reaction_target = -1; reaction_started = 0.0f; }
+			last_react_curtime = global::curtime;
+			if (reaction_target != best_id)
+			{
+				reaction_target = best_id;
+				reaction_started = global::curtime;
+			}
+			if (sets->legit.aim.reaction_time > 0.0f && (global::curtime - reaction_started) < sets->legit.aim.reaction_time)
+				return;
+
 			centity* entity = _ent_list->get_centity(best_id);
 			player_info_t pinfo;
 			if (!entity || !entity->valid() || !_engine->get_playerinfo(best_id, &pinfo))
@@ -393,6 +439,7 @@ namespace legit
 				drop();
 				return;
 			}
+			if (sets->legit.aim.sticky_aim) sticky_target_id = best_id;
 
 			matrix3x4_t hitbox_matrix[128];
 
@@ -436,6 +483,22 @@ namespace legit
 
 			if (sets->legit.aim.auto_crouch && global::local && (global::local->get_flags() & FL_ONGROUND))
 				global::cmd->buttons |= IN_DUCK;
+			if (sets->legit.aim.auto_stop && global::local && (global::local->get_flags() & FL_ONGROUND) && (global::cmd->buttons & IN_ATTACK))
+			{
+				cvector lv = global::local->get_velocity();
+				float spd = lv.Length2D();
+				if (spd < 5.0f) { global::cmd->forwardmove = 0.0f; global::cmd->sidemove = 0.0f; }
+				else
+				{
+					cvector dir = lv * (-1.0f / spd);
+					Vector fwd, right, up;
+					AngleVectors(global::cmd->viewangles, &fwd, &right, &up);
+					fwd.z = 0.0f; right.z = 0.0f;
+					VectorNormalize(fwd); VectorNormalize(right);
+					global::cmd->forwardmove = max(-450.0f, min(450.0f, (fwd.x * dir.x + fwd.y * dir.y) * 450.0f));
+					global::cmd->sidemove = max(-450.0f, min(450.0f, (right.x * dir.x + right.y * dir.y) * 450.0f));
+				}
+			}
 			//old_punch = punch;
 			// Silent aim: ghi thẳng góc aim vào usercmd (server nhận) nhưng không xoay camera client
 			if (sets->legit.aim.silent_mode >= 2 && !cvar(ragemode).value)
@@ -493,12 +556,9 @@ namespace legit
 
 				bool use_other = !sets->legit.aim.use_first_bullet_settings && sets->legit.aim.other_fov > 0.f && global::local->get_shots() > 0;
 				float cur_fov_limit = use_other ? sets->legit.aim.other_fov : sets->legit.aim.fov;
-				if (fov > cur_fov_limit) return;
-				if (use_other)
-				{
-					delta.x *= sets->legit.aim.other_smooth[0] > 0.f ? (1.f - min(100.f, sets->legit.aim.other_smooth[0]) / 101.f) : 1.f;
-					delta.y *= sets->legit.aim.other_smooth[1] > 0.f ? (1.f - min(100.f, sets->legit.aim.other_smooth[1]) / 101.f) : 1.f;
-				}
+				// Chỉ áp dụng giới hạn other_fov khi thực sự dùng other settings;
+				// còn lại đã được kiểm tra bằng effective_fov(entity) ở trên (dynamic/distance/per-weapon).
+				if (use_other && fov > cur_fov_limit) return;
 				if (shot_delay > global::curtime && global::local->get_shots() == 0) global::cmd->buttons &= ~IN_ATTACK;
 
 				float pred_inacc = 0.0f, pred_spread = 0.0f;
@@ -517,7 +577,7 @@ namespace legit
 						pred_hitchance >= sets->rage.hitchance && sets->rage.autoshoot && 
 						(global::weapon->next_primary_attack() - global::curtime) <= 0.f)
 						global::cmd->buttons |= IN_ATTACK;
-					backtrack::best_record = (tick < 0 || tick >= 14) ? backtrack::crecord() : backtrack::records[best_id][tick];
+					backtrack::best_record = (tick < 0 || tick >= backtrack::kMaxTicks) ? backtrack::crecord() : backtrack::records[best_id][tick];
 					if (sets->rage.autostop) global::cmd->sidemove = global::cmd->forwardmove = global::cmd->upmove = 0;
 					if (!sets->rage.silent) _engine->set_viewangles(global::cmd->viewangles);
 				}

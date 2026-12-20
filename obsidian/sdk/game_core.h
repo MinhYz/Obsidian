@@ -43,6 +43,70 @@ namespace game
 			return ptr;
 		}
 
+		inline bool globals_look_valid(cglobalvars* g)
+		{
+			if (!g || IsBadReadPtr(g, sizeof(cglobalvars))) return false;
+			return std::isfinite(g->interval_per_tick) && g->interval_per_tick > 0.0005f && g->interval_per_tick < 0.25f
+				&& std::isfinite(g->realtime) && g->realtime >= 0.0f
+				&& g->maxClients >= 0 && g->maxClients <= 128 && g->tickcount >= 0;
+		}
+
+		// Lấy CGlobalVarsBase* từ client.dll thông qua CHLClient::Init (vtable idx 0):
+		// Init(appSystemFactory, physicsFactory, pGlobals) lưu pGlobals vào một biến toàn cục
+		// trong client.dll. Quét lệnh mov [imm32], reg / mov eax, [esp+..]; mov [imm32], eax.
+		inline cglobalvars* resolve_globals_from_client()
+		{
+			if (!client) return nullptr;
+			DWORD* vmt = *(DWORD**)client;
+			if (!vmt || IsBadReadPtr(vmt, sizeof(DWORD))) return nullptr;
+			DWORD init_addr = vmt[0];
+			if (!init_addr || IsBadReadPtr((void*)init_addr, 0x100)) return nullptr;
+			BYTE* p = (BYTE*)init_addr;
+			for (int i = 0; i < 0xFC; i++)
+			{
+				DWORD addr = 0;
+				if (p[i] == 0xA3) // mov [addr], eax
+				{
+					addr = *(DWORD*)(p + i + 1);
+				}
+				else if (p[i] == 0x89 && (p[i + 1] & 0xC7) == 0x05) // mov [addr], r32
+				{
+					addr = *(DWORD*)(p + i + 2);
+				}
+				else if (p[i] == 0xC7 && (p[i + 1] & 0xC7) == 0x05) // mov dword ptr [addr], imm32
+				{
+					addr = *(DWORD*)(p + i + 2);
+				}
+				if (!addr || IsBadReadPtr((void*)addr, sizeof(DWORD))) continue;
+				DWORD val = *(DWORD*)addr;
+				if (!val || IsBadReadPtr((void*)val, sizeof(cglobalvars))) continue;
+				cglobalvars* g = (cglobalvars*)val;
+				if (globals_look_valid(g))
+				{
+					console::write_hex("[+] CGlobalVars (client.dll Init)", (dword)g, darkgreen);
+					return g;
+				}
+			}
+			return nullptr;
+		}
+
+		inline cglobalvars* resolve_globals()
+		{
+			if (cglobalvars* g = resolve_globals_from_client())
+				return g;
+			// Fallback: server.dll (chỉ dùng khi DLL server đã load - coop/local host)
+			if (pl_info_manager)
+			{
+				cglobalvars* g = pl_info_manager->get_globalvars();
+				if (globals_look_valid(g))
+				{
+					console::write_hex("[+] CGlobalVars (server fallback)", (dword)g, darkgreen);
+					return g;
+				}
+			}
+			return nullptr;
+		}
+
 		void find_them()
 		{
 			panel = CaptureInterface<ivpanel>("vgui2.dll", "VGUI_Panel009");
@@ -111,6 +175,7 @@ namespace game
 			event_manager = CaptureInterface<igameeventmanager>("engine.dll", "GAMEEVENTSMANAGER002");
 			physics = CaptureInterface<iphysicssurfaceprops>("vphysics.dll", "VPhysicsSurfaceProps001");
 			string_table_container = CaptureInterface<INetworkStringTableContainer>("engine.dll", "VEngineClientStringTable001");
+			globals = resolve_globals();
 		}
 	}
 
@@ -159,14 +224,21 @@ namespace game
 			console::write_hex("[+] weapon_data", weapon_data, darkgreen);
 			if (weapon_data) get_wpn_data = (get_data_fn)(weapon_data);
 
-			dword lock_cursor_pat = memory::pattern("vguimatsurface.dll", "A3 ? ? ? ? C6 05");
-			if (lock_cursor_pat && !IsBadReadPtr((void*)(lock_cursor_pat + 0x7), sizeof(DWORD)))
+			// vguimatsurface.dll v92: "A3 xx xx xx xx C6 05 <imm32> 00"
+			// imm32 tại hit+7 chính là ĐỊA CHỈ biến bool cursor-locked (không phải pointer-to-pointer).
+			// Disasm thực tế: mov [0x..],eax; mov byte ptr [0x1013875c],0 -> getter mov al,[0x1013875c]; ret
+			if (HMODULE hSurface = GetModuleHandleA("vguimatsurface.dll"))
 			{
-				dword lock_cursor = lock_cursor_pat + 0x7;
-				if (lock_cursor && !IsBadReadPtr((void*)lock_cursor, sizeof(DWORD)))
+				(void)hSurface;
+				dword lock_cursor_pat = memory::pattern("vguimatsurface.dll", "A3 ? ? ? ? C6 05 ? ? ? ? 00");
+				if (lock_cursor_pat && !IsBadReadPtr((void*)(lock_cursor_pat + 0xA), 1))
 				{
-					global::lock_cursor = *(bool**)(lock_cursor);
-					console::write_hex("[+] lock_cursor", (dword)global::lock_cursor, darkgreen);
+					dword lock_cursor_addr = *(dword*)(lock_cursor_pat + 0x7);
+					if (lock_cursor_addr && !IsBadWritePtr((void*)lock_cursor_addr, sizeof(bool)))
+					{
+						global::lock_cursor = (bool*)lock_cursor_addr;
+						console::write_hex("[+] lock_cursor", (dword)global::lock_cursor, darkgreen);
+					}
 				}
 			}
 
@@ -184,16 +256,62 @@ namespace game
 				console::write_hex("[+] GetModelForName", (dword)GetModelForName, darkgreen);
 			}
 
-			// CClientState is a static global object in engine.dll.
-			// v92: engine.dll + 0x4777B8 (not a pointer variable).
-			constexpr DWORD kClientStateRva = 0x4777B8;
-			if (HMODULE hEngine = GetModuleHandleA("engine.dll"))
+			// CClientState là object static trong engine.dll.
+			// Ưu tiên pattern-scan (tự thích ứng nhiều bản build), fallback RVA v92 đã biết.
+			auto validate_clientstate = [](cclientstate* cs) -> bool
 			{
-				cclientstate* cs = (cclientstate*)((DWORD)hEngine + kClientStateRva);
-				if (!IsBadReadPtr((void*)cs, 0x14))
+				if (!cs || IsBadReadPtr(cs, 0x2C0)) return false;
+				// m_nSignonState (0x130) nằm trong [0..7], m_nMaxClients (0x2B0) trong [0..128]
+				if (cs->m_nSignonState < 0 || cs->m_nSignonState > 7) return false;
+				if (cs->m_nMaxClients < 0 || cs->m_nMaxClients > 128) return false;
+				if (cs->m_NetChannel && IsBadReadPtr(cs->m_NetChannel, sizeof(void*))) return false;
+				return true;
+			};
+
+			HMODULE hEngine = GetModuleHandleA("engine.dll");
+			if (hEngine)
+			{
+				// Pattern đã verify trên engine.dll v92 của game:
+				// 0x57ea2: B9 <imm32 CClientState> E8 .. 83 F8 FF 5E 0F 95 ... (mov ecx, CClientState; call GetSignonState...)
+				const char* cs_patterns[] = {
+					"B9 ? ? ? ? E8 ? ? ? ? 83 F8 FF 5E 0F 95",
+				};
+				for (const char* pat : cs_patterns)
 				{
-					clientstate = cs;
-					console::write_hex("[+] clientstate", (dword)clientstate, darkgreen);
+					dword hit = memory::pattern("engine.dll", pat);
+					if (!hit || IsBadReadPtr((void*)(hit + 1), sizeof(DWORD))) continue;
+					BYTE* hp = (BYTE*)hit;
+					DWORD ptr = 0;
+					if (hp[0] == 0xB9) // mov ecx, imm32 -> imm32 là địa chỉ object
+						ptr = *(DWORD*)(hp + 1);
+					else if (hp[0] == 0x8B && hp[1] == 0x0D) // mov ecx,[imm32] -> imm32 chứa pointer tới object
+					{
+						DWORD slot = *(DWORD*)(hp + 2);
+						if (slot && !IsBadReadPtr((void*)slot, sizeof(DWORD)))
+							ptr = *(DWORD*)slot;
+					}
+					cclientstate* cs = (cclientstate*)ptr;
+					if (validate_clientstate(cs))
+					{
+						clientstate = cs;
+						console::write_hex("[+] clientstate (pattern)", (dword)clientstate, darkgreen);
+						break;
+					}
+				}
+
+				if (!clientstate)
+				{
+					constexpr DWORD kClientStateRva = 0x4777B8;
+					cclientstate* cs = (cclientstate*)((DWORD)hEngine + kClientStateRva);
+					if (validate_clientstate(cs))
+					{
+						clientstate = cs;
+						console::write_hex("[+] clientstate (rva fallback)", (dword)clientstate, darkgreen);
+					}
+					else
+					{
+						console::write("[-] clientstate: pattern & RVA fallback deu that bai", darkred);
+					}
 				}
 			}
 		}

@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <cstdio>
+#include <string>
 #include <tchar.h>
 #include <d3d9.h>
 #include "imgui.h"
@@ -6,6 +8,7 @@
 #include "imgui_impl_dx9.h"
 #include "../ui/menu.h"
 #include "../core/config_manager.h"
+#include "../ui/font_data.h"
 // Direct3D Data Globals
 static LPDIRECT3D9              g_pD3D = nullptr;
 static LPDIRECT3DDEVICE9        g_pd3dDevice = nullptr;
@@ -48,6 +51,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		NULL, NULL, wc.hInstance, NULL
 	);
 
+	if (!hwnd)
+	{
+		UnregisterClass(wc.lpszClassName, wc.hInstance);
+		return 1;
+	}
+
 	// Initialize Direct3D
 	if (!CreateDeviceD3D(hwnd))
 	{
@@ -68,10 +77,68 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	ImGui::CreateContext();
 	ImGuiIO& io = ImGui::GetIO(); (void)io;
 	io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+	io.IniFilename = nullptr;
 
 	// Setup ImGui Win32 & DX9 backends
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplDX9_Init(g_pd3dDevice);
+
+	// Load the exact same font families/sizes as preview_mac.cpp
+	{
+		auto load_font = [&](const char* rel_path, float size_px, const ImFontConfig* cfg, const ImWchar* ranges = nullptr) -> ImFont*
+		{
+			const char* dirs[] = { "scripts/fonts/", "../scripts/fonts/", "assets/fonts/", "../assets/fonts/" };
+			for (const char* d : dirs)
+			{
+				std::string path = std::string(d) + rel_path;
+				if (FILE* f = fopen(path.c_str(), "rb"))
+				{
+					fclose(f);
+					return io.Fonts->AddFontFromFileTTF(path.c_str(), size_px, cfg, ranges);
+				}
+			}
+			return nullptr;
+		};
+
+		ImFontConfig font_cfg;
+		font_cfg.OversampleH = 2;
+		font_cfg.OversampleV = 2;
+		font_cfg.PixelSnapH = true;
+		Menu::font_main = load_font("Museo500.ttf", 14.0f, &font_cfg);
+		if (!Menu::font_main) Menu::font_main = load_font("GothamPro.ttf", 14.0f, &font_cfg);
+		if (!Menu::font_main) Menu::font_main = io.Fonts->AddFontDefault();
+
+		ImFontConfig brand_cfg;
+		brand_cfg.OversampleH = 2;
+		brand_cfg.OversampleV = 2;
+		brand_cfg.PixelSnapH = true;
+		Menu::font_brand_title = load_font("Museo900.ttf", 16.0f, &brand_cfg);
+
+		ImFontConfig esp_cfg;
+		esp_cfg.OversampleH = 2;
+		esp_cfg.OversampleV = 2;
+		esp_cfg.PixelSnapH = true;
+		Menu::font_esp = load_font("GothamPro-Medium.ttf", 11.0f, &esp_cfg);
+		if (!Menu::font_esp) Menu::font_esp = Menu::font_main;
+		Menu::font_esp_small = load_font("GothamPro-Medium.ttf", 9.0f, &esp_cfg);
+		if (!Menu::font_esp_small) Menu::font_esp_small = Menu::font_main;
+
+		ImFontConfig skeet_cfg;
+		skeet_cfg.OversampleH = 2;
+		skeet_cfg.OversampleV = 2;
+		skeet_cfg.PixelSnapH = true;
+		skeet_cfg.FontDataOwnedByAtlas = false;
+		static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
+		Menu::font_skeet_icons = load_font("AstriumTabs.ttf", 22.0f, &skeet_cfg, skeet_ranges);
+		if (!Menu::font_skeet_icons)
+			Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f, &skeet_cfg, skeet_ranges);
+	}
+	Menu::current_layout = Menu::LAYOUT_NEVERLOSE_V4;
+	Menu::current_theme = Menu::THEME_NEVERLOSE_V4;
+	Menu::nl_surface_mode = 0;
+	Menu::menu_toggle_vk = sets ? sets->menu.menu_key : VK_INSERT;
+	Menu::show_menu = true;
+	if (sets) sets->menu.opened = true;
 
 	// Setup custom dark style
 	Menu::SetupStyle();
@@ -91,18 +158,20 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		if (done)
 			break;
 
-		// Handle key toggles
+		// Handle key toggles — chỉ đọc phím khi cửa sổ đang focus
+		bool focused = (GetForegroundWindow() == hwnd);
 		static bool insert_was_down = false;
-		bool insert_is_down = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
+		bool insert_is_down = focused && ((GetAsyncKeyState(Menu::menu_toggle_vk) & 0x8000) != 0 || (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0);
 		if (insert_is_down && !insert_was_down)
 		{
 			Menu::show_menu = !Menu::show_menu;
+			if (sets) sets->menu.opened = Menu::show_menu;
 		}
 		insert_was_down = insert_is_down;
 
 		// Handle ESC to exit if menu is hidden or pressed explicitly
 		static bool esc_was_down = false;
-		bool esc_is_down = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+		bool esc_is_down = focused && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
 		if (esc_is_down && !esc_was_down && !Menu::show_menu)
 		{
 			done = true;
@@ -110,9 +179,15 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		esc_was_down = esc_is_down;
 
 		// Handle D3D device loss / reset
-		if (g_pd3dDevice->TestCooperativeLevel() == D3DERR_DEVICELOST)
+		HRESULT coop = g_pd3dDevice->TestCooperativeLevel();
+		if (coop == D3DERR_DEVICELOST)
 		{
 			Sleep(10);
+			continue;
+		}
+		if (coop == D3DERR_DEVICENOTRESET)
+		{
+			ResetDevice();
 			continue;
 		}
 
@@ -141,9 +216,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		}
 		
 		HRESULT result = g_pd3dDevice->Present(NULL, NULL, NULL, NULL);
-		if (result == D3DERR_DEVICELOST)
+		if (result == D3DERR_DEVICELOST || result == D3DERR_DEVICENOTRESET)
 		{
-			ResetDevice();
+			HRESULT coop2 = g_pd3dDevice->TestCooperativeLevel();
+			if (coop2 == D3DERR_DEVICENOTRESET)
+				ResetDevice();
 		}
 	}
 

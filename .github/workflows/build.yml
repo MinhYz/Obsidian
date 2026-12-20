@@ -38,7 +38,12 @@ jobs:
             (New-Object System.Net.WebClient).DownloadFile($url, $targetInstaller)
           }
           Write-Host "[+] Installing DirectX SDK silently..."
-          Start-Process -FilePath $targetInstaller -ArgumentList "/U /F" -Wait
+          $proc = Start-Process -FilePath $targetInstaller -ArgumentList "/U /F" -Wait -PassThru
+          Write-Host "[+] DirectX SDK installer exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
+            Write-Error "DirectX SDK installation failed with exit code $($proc.ExitCode)"
+            exit 1
+          }
           Write-Host "[+] DirectX SDK installed successfully!"
 
       - name: Build Solution (obsidian.sln)
@@ -54,6 +59,8 @@ jobs:
             Copy-Item -Path "scripts" -Destination "output\scripts" -Recurse -Force
             Write-Host "[+] Copied 'scripts/' folder with custom models, fonts, and configs to output package!"
           }
+          # Loại bỏ file trung gian/debug trước khi nén (.pdb, .lib, .exp, .ilk, .iobj, .ipdb)
+          Get-ChildItem -Path output -Recurse -Include *.pdb,*.lib,*.exp,*.ilk,*.iobj,*.ipdb -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
           Compress-Archive -Path output\* -DestinationPath obsidian-release-x86.zip -Force
 
       - name: Upload Built Artifacts

@@ -5,6 +5,8 @@
 #include "../core/state.h"
 #include "../core/math_utils.h"
 #include "autowall.h"
+#include "../core/utilities.h"
+#include "../sdk/network.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -59,6 +61,10 @@ namespace rage
 		if (id == weapon_none || id == weapon_knife || id == weapon_c4 ||
 			id == weapon_he_grenade || id == weapon_flashbang || id == weapon_smoke_grenade)
 			return false;
+		if (w->is_reloading()) return false;
+		// m_flNextAttack của local player (server sẽ từ chối IN_ATTACK nếu còn cooldown)
+		if (global::local && global::local->valid() && global::local->get_next_attack() > global::curtime)
+			return false;
 		return w->next_primary_attack() <= global::curtime;
 	}
 
@@ -106,8 +112,14 @@ namespace rage
 		if (right_scale > 0.0001f)
 			cmd->sidemove = (wish_dir.x * right_new.x + wish_dir.y * right_new.y) / right_scale;
 
-		cmd->forwardmove = (cmd->forwardmove < -450.0f) ? -450.0f : ((cmd->forwardmove > 450.0f) ? 450.0f : cmd->forwardmove);
-		cmd->sidemove = (cmd->sidemove < -450.0f) ? -450.0f : ((cmd->sidemove > 450.0f) ? 450.0f : cmd->sidemove);
+		// Scale đồng đều vector (giữ đúng hướng chéo 45°) thay vì clamp từng trục
+		float max_comp = max(fabsf(cmd->forwardmove), fabsf(cmd->sidemove));
+		if (max_comp > 450.0f)
+		{
+			float scale = 450.0f / max_comp;
+			cmd->forwardmove *= scale;
+			cmd->sidemove *= scale;
+		}
 	}
 
 	inline void autostop(cusercmd* cmd, Vector orig_angles)
@@ -151,8 +163,12 @@ namespace rage
 
 		qangle currentAngles = pCmd->viewangles;
 
-		// 1. NO RECOIL (gated by settings so disabling NoRecoil actually works)
-		if (sets->rage.no_recoil || sets->misc.norecoil || sets->legit.aim.norecoil)
+		// 1. NO RECOIL — chỉ khi feature tương ứng thực sự bật, tránh trừ recoil 2 lần
+		bool rage_rc = sets->rage.enabled && sets->rage.no_recoil;
+		bool misc_rc = sets->misc.norecoil;
+		bool legit_rc = sets->legit.aim.norecoil && !global::legit_rcs_applied &&
+			(sets->legit.aim.standalone_rcs || !sets->legit.enabled);
+		if (rage_rc || misc_rc || legit_rc)
 		{
 			qangle punchAngle = pLocal->get_punch();
 			currentAngles.x -= punchAngle.x * 2.0f;
@@ -160,28 +176,39 @@ namespace rage
 			currentAngles.z = 0.0f;
 		}
 
-		// 2. NO SPREAD (compute deterministic MD5 random_seed when engine hasn't populated it yet)
-		if (sets->rage.no_spread)
+		// 2. NO SPREAD — công thức polar CS:S v92 (GetInaccuracy + GetWeaponSpread tách biệt)
+		if (sets->rage.enabled && sets->rage.no_spread)
 		{
-			int raw_seed = pCmd->random_seed != 0 ? pCmd->random_seed : (int)md5_pseudo_random((unsigned int)pCmd->command_number);
-			int seed = (raw_seed & 255) + 1;
-			RandomSeed(seed);
-
-			float x = RandomFloat(-0.5f, 0.5f) + RandomFloat(-0.5f, 0.5f);
-			float y = RandomFloat(-0.5f, 0.5f) + RandomFloat(-0.5f, 0.5f);
-
-			float flSpread = pWeapon->get_spread() + pWeapon->get_cone();
-			if (flSpread > 0.0001f)
+			float inacc = 0.0f, spread = 0.0f;
+			get_predicted_accuracy(pLocal, pCmd, pWeapon, inacc, spread);
+			if (inacc > 0.0f || spread > 0.0f)
 			{
-				Vector forward, right, up;
-				AngleVectors(currentAngles, &forward, &right, &up);
+				int raw_seed = pCmd->random_seed != 0 ? pCmd->random_seed : (int)md5_pseudo_random((unsigned int)pCmd->command_number);
+				int seed = (raw_seed & 255) + 1;
+				RandomSeed(seed);
 
-				Vector spreadDir = forward + (right * (-x * flSpread)) + (up * (-y * flSpread));
-				VectorNormalize(spreadDir);
+				const float pi2 = 6.28318530718f;
+				float r1 = RandomFloat(0.0f, 1.0f);
+				float r2 = RandomFloat(0.0f, 1.0f);
+				float t1 = RandomFloat(0.0f, pi2);
+				float t2 = RandomFloat(0.0f, pi2);
+				float off_x = (cosf(t1) * r1 * inacc) + (cosf(t2) * r2 * spread);
+				float off_y = (sinf(t1) * r1 * inacc) + (sinf(t2) * r2 * spread);
 
-				qangle compensatedAngles;
-				VectorAngles(spreadDir, compensatedAngles);
-				currentAngles = compensatedAngles;
+				if (fabsf(off_x) + fabsf(off_y) > 0.000001f)
+				{
+					// 2 pass để bù chính xác cả khi pitch lớn (roll correction)
+					for (int pass = 0; pass < 2; pass++)
+					{
+						Vector forward, right, up;
+						AngleVectors(currentAngles, &forward, &right, &up);
+						Vector spreadDir = forward - (right * off_x) - (up * off_y);
+						VectorNormalize(spreadDir);
+						qangle compensatedAngles;
+						VectorAngles(spreadDir, compensatedAngles);
+						currentAngles = compensatedAngles;
+					}
+				}
 			}
 		}
 
@@ -211,10 +238,15 @@ namespace rage
 
 		int weap_id = weapon->get_weaponid();
 
-		// Auto-Scope for Snipers (respect sets->rage.autoscope toggle)
+		// Auto-Scope for Snipers có cooldown ~0.3s để tránh spam IN_ATTACK2 gây zoom qua lại
+		static float next_scope_time = 0.0f;
 		if (sets->rage.autoscope && weapon->get_type() == weap_snip && !global::local->is_scoped())
 		{
-			global::cmd->buttons |= IN_ATTACK2;
+			if (global::curtime >= next_scope_time)
+			{
+				global::cmd->buttons |= IN_ATTACK2;
+				next_scope_time = global::curtime + 0.30f;
+			}
 			return false;
 		}
 
@@ -222,7 +254,9 @@ namespace rage
 		if (!is_attacking && !sets->rage.autoshoot)
 			return false;
 
-		cvector local_eye = global::local->get_eye_pos();
+		// #26: dùng eye position đã predict 1 tick theo cmd hiện tại
+		local_prediction_t local_pred = predict_local_state(global::local, global::cmd);
+		cvector local_eye = local_pred.eye.IsZero() ? global::local->get_eye_pos() : local_pred.eye;
 		if (local_eye.IsZero()) return false;
 
 		int max_clients = _engine->get_max_clients();
@@ -256,7 +290,66 @@ namespace rage
 			std::vector<HitboxCandidate> candidates;
 
 			bool force_baim = (sets->rage.body_aim_mode == 2);
-			if (!force_baim)
+			bool used_studio_hitboxes = false;
+
+			// #25: ưu tiên hitbox thật từ studiohdr_t / mstudiobbox_t (đúng cho model custom)
+			{
+				centity::studiohitbox_t hbs[64];
+				int nhb = enemy->get_studio_hitboxes(matrix, hbs, 64);
+				if (nhb > 0)
+				{
+					used_studio_hitboxes = true;
+					for (int hi = 0; hi < nhb; hi++)
+					{
+						const centity::studiohitbox_t& hb = hbs[hi];
+						int hg = hb.group; // 1=head,2=chest,3=stomach,4/5=arms,6/7=legs
+						bool allow = false;
+						float bonus = 0.0f;
+						if (hg == hg_head)
+						{
+							allow = (!force_baim && sets->rage.hitbox[0]);
+							bonus = 200.0f;
+						}
+						else if (hg == hg_chest)
+						{
+							allow = (sets->rage.hitbox[1] || sets->rage.body_aim_mode > 0);
+							bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 70.0f;
+						}
+						else if (hg == hg_stomach)
+						{
+							allow = (sets->rage.hitbox[2] || sets->rage.body_aim_mode > 0);
+							bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 65.0f;
+						}
+						else if (hg == hg_leftarm || hg == hg_rightarm)
+						{
+							allow = sets->rage.hitbox[3];
+							bonus = 45.0f;
+						}
+						else if (hg == hg_leftleg || hg == hg_rightleg)
+						{
+							allow = sets->rage.hitbox[4];
+							bonus = 40.0f;
+						}
+						if (!allow) continue;
+
+						// Tâm hitbox + multipoint theo bán trục thật (không lơ lửng ngoài model)
+						candidates.push_back({ hb.center, hg, bonus });
+						const float ratios[] = { 0.55f, -0.55f };
+						for (float r : ratios)
+						{
+							candidates.push_back({ hb.center + hb.axis_x * r, hg, bonus - 15.0f });
+							candidates.push_back({ hb.center + hb.axis_z * r, hg, bonus - 20.0f });
+						}
+						if (hg != hg_head)
+						{
+							for (float r : ratios)
+								candidates.push_back({ hb.center + hb.axis_y * r, hg, bonus - 15.0f });
+						}
+					}
+				}
+			}
+
+			if (!used_studio_hitboxes && !force_baim && sets->rage.hitbox[0])
 			{
 				cvector head_center = enemy->get_hitbox(hitbox_head, matrix);
 				if (!head_center.IsZero())
@@ -273,7 +366,7 @@ namespace rage
 				if (!neck.IsZero()) candidates.push_back({ neck, hg_head, 130.0f });
 			}
 
-			if (sets->rage.hitbox[1] || sets->rage.hitbox[2] || sets->rage.body_aim_mode > 0)
+			if (!used_studio_hitboxes && (sets->rage.hitbox[1] || sets->rage.body_aim_mode > 0))
 			{
 				float baim_bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 60.0f;
 				cvector upper_chest = enemy->get_hitbox(hitbox_upper_chest, matrix);
@@ -281,12 +374,36 @@ namespace rage
 
 				cvector chest = enemy->get_hitbox(hitbox_chest, matrix);
 				if (!chest.IsZero()) candidates.push_back({ chest, hg_chest, baim_bonus - 10.0f });
+			}
 
+			if (!used_studio_hitboxes && (sets->rage.hitbox[2] || sets->rage.body_aim_mode > 0))
+			{
+				float baim_bonus = (sets->rage.body_aim_mode >= 1) ? 240.0f : 60.0f;
 				cvector stomach = enemy->get_hitbox(hitbox_stomach, matrix);
 				if (!stomach.IsZero()) candidates.push_back({ stomach, hg_stomach, baim_bonus + 10.0f });
 
 				cvector pelvis = enemy->get_hitbox(hitbox_pelvis, matrix);
 				if (!pelvis.IsZero()) candidates.push_back({ pelvis, hg_stomach, baim_bonus - 20.0f });
+			}
+
+			if (!used_studio_hitboxes && sets->rage.hitbox[3])
+			{
+				const int arm_boxes[] = { hitbox_l_up_arm, hitbox_l_low_arm, hitbox_r_up_arm, hitbox_r_low_arm };
+				for (int ab : arm_boxes)
+				{
+					cvector p = enemy->get_hitbox(ab, matrix);
+					if (!p.IsZero()) candidates.push_back({ p, ab == hitbox_l_up_arm || ab == hitbox_l_low_arm ? hg_leftarm : hg_rightarm, 45.0f });
+				}
+			}
+
+			if (!used_studio_hitboxes && sets->rage.hitbox[4])
+			{
+				const int leg_boxes[] = { hitbox_l_up_leg, hitbox_l_low_leg, hitbox_r_up_leg, hitbox_r_low_leg };
+				for (int lb : leg_boxes)
+				{
+					cvector p = enemy->get_hitbox(lb, matrix);
+					if (!p.IsZero()) candidates.push_back({ p, lb == hitbox_l_up_leg || lb == hitbox_l_low_leg ? hg_leftleg : hg_rightleg, 40.0f });
+				}
 			}
 
 			float enemy_hp = (float)enemy->get_hp();
@@ -311,6 +428,40 @@ namespace rage
 				else
 				{
 					continue;
+				}
+
+				// Hit chance bằng seed sampling (CS:S v92 polar spread) khi bật hitchance
+				if (sets->rage.hitchance > 0.0f)
+				{
+					float dist = (cand.pos - local_eye).Length();
+					if (dist > 1.0f)
+					{
+						float inacc = 0.0f, spread = 0.0f;
+						get_predicted_accuracy(global::local, global::cmd, weapon, inacc, spread);
+						float radius = (cand.hitgroup == hg_head) ? 4.0f : ((cand.hitgroup == hg_chest || cand.hitgroup == hg_stomach) ? 9.0f : 3.5f);
+						float max_ang = atanf(radius / dist);
+						qangle aim_ang = calc_angle(local_eye, cand.pos);
+						Vector fwd, right, up;
+						AngleVectors(aim_ang, &fwd, &right, &up);
+						int raw_seed = global::cmd->random_seed != 0 ? global::cmd->random_seed : (int)md5_pseudo_random((unsigned int)global::cmd->command_number);
+						const int samples = 48;
+						int hits = 0;
+						const float pi2 = 6.28318530718f;
+						for (int si = 0; si < samples; si++)
+						{
+							RandomSeed(((raw_seed + si * 7919) & 255) + 1);
+							float r1 = RandomFloat(0.0f, 1.0f), r2 = RandomFloat(0.0f, 1.0f);
+							float t1 = RandomFloat(0.0f, pi2), t2 = RandomFloat(0.0f, pi2);
+							float ox = (cosf(t1) * r1 * inacc) + (cosf(t2) * r2 * spread);
+							float oy = (sinf(t1) * r1 * inacc) + (sinf(t2) * r2 * spread);
+							Vector dir = fwd + right * ox + up * oy;
+							VectorNormalize(dir);
+							float cosang = max(-1.0f, min(1.0f, dir.Dot(fwd)));
+							if (acosf(cosang) <= max_ang) hits++;
+						}
+						float hc = (float)hits * 100.0f / (float)samples;
+						if (hc < sets->rage.hitchance) continue;
+					}
 				}
 
 				// Pick highest damage + hitbox priority (plus lethal bonus) instead of breaking on 1 HP
@@ -338,11 +489,33 @@ namespace rage
 
 		if (best_target && !best_target_pos.IsZero())
 		{
+			// Bù chuyển động mục tiêu theo ping + lerp (dự đoán vị trí - predicted position)
+			{
+				float lat = 0.0f;
+				if (_clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
+				{
+					INetChannelInfo* ni = (INetChannelInfo*)_clientstate->m_NetChannel;
+					lat = ni->GetAvgLatency(0) * 0.5f;
+				}
+				float lead = max(0.0f, min(0.25f, lat + get_lerp_time()));
+				cvector vel = best_target->get_velocity();
+				if (vel.LengthSqr() > 1.0f && vel.LengthSqr() < 250000.0f)
+				{
+					cvector predicted = best_target_pos + vel * lead;
+					if (predicted.IsValid() && !predicted.IsZero())
+						best_target_pos = predicted;
+				}
+			}
+
 			qangle aim_angle = calc_angle(local_eye, best_target_pos);
 			normalize_angles(aim_angle);
 
 			global::cmd->viewangles = aim_angle;
 			global::cmd->buttons |= IN_ATTACK;
+
+			// Tôn trọng sets->rage.silent: nếu tắt silent thì cập nhật viewangles phía client
+			if (!sets->rage.silent && _engine)
+				_engine->set_viewangles(aim_angle);
 
 			// Lag compensation backtrack tick count using real cvar lerp
 			float sim_time = best_target->get_simulation_time();
@@ -384,8 +557,19 @@ namespace rage
 		if (!global::cmd || !global::local || !global::local->valid())
 			return;
 
-		if (global::cmd->buttons & IN_ATTACK)
+		if (global::cmd->buttons & (IN_ATTACK | IN_USE))
 			return;
+
+		// Không phá leo thang / noclip / ném lựu đạn
+		int mt = global::local->get_movetype();
+		if (mt == movetype_ladder || mt == movetype_noclip)
+			return;
+		if (global::weapon)
+		{
+			int wid = global::weapon->get_weaponid();
+			if (wid == weapon_he_grenade || wid == weapon_flashbang || wid == weapon_smoke_grenade || wid == weapon_c4)
+				return;
+		}
 
 		// 1. Pitch Anti-Aim
 		if (sets->rage.pitch_aa == 1) // Down / Emotion (89°)
@@ -395,20 +579,44 @@ namespace rage
 		else if (sets->rage.pitch_aa == 3) // Zero (0°)
 			global::cmd->viewangles.x = 0.0f;
 
-		// 2. Yaw Anti-Aim (1: Backwards 180°, 2: Spinbot 360°, 3: Jitter ±90°, 4: Sideways 90°)
+		// 2. Yaw Anti-Aim — ưu tiên Spinbot trước Backwards để không bị đè tắt
 		static float spin_angle = 0.0f;
+		static int step_ticks = 0;
 
-		if (sets->rage.yaw_aa == 1) // Backward (180°)
+		if (sets->rage.yaw_aa == 2 || sets->rage.spinbot) // Spinbot: 2 mode
+		{
+			float speed = sets->rage.spin_speed > 0.f ? sets->rage.spin_speed : 25.0f; // deg/s
+			if (sets->rage.spin_mode == 1)
+			{
+				// Robotic / Stepped Spin: giữ góc cố định ~10 tick (~150ms) rồi nhảy nấc 90°
+				if (++step_ticks >= 10)
+				{
+					step_ticks = 0;
+					spin_angle += 90.0f;
+					if (spin_angle > 180.0f) spin_angle -= 360.0f;
+				}
+				global::cmd->viewangles.y = spin_angle;
+			}
+			else
+			{
+				// Max-Speed Spin: cộng theo deg/s * interval_per_tick, tránh bước chia hết 360 (aliasing)
+				float dt = (_globals && _globals->interval_per_tick > 0.0005f) ? _globals->interval_per_tick : 0.015f;
+				float step = speed * dt;
+				// tránh các bước gây aliasing với tickrate 66Hz
+				const float bad_steps[] = { 30.0f, 45.0f, 60.0f, 72.0f, 90.0f, 120.0f, 180.0f };
+				for (float b : bad_steps)
+				{
+					float near = roundf(step / b) * b;
+					if (fabsf(step - near) < 1.5f) { step = near + 7.3f; break; }
+				}
+				spin_angle += step;
+				spin_angle = remainderf(spin_angle, 360.0f);
+				global::cmd->viewangles.y = spin_angle;
+			}
+		}
+		else if (sets->rage.yaw_aa == 1) // Backward (180°)
 		{
 			global::cmd->viewangles.y += 180.0f;
-		}
-		else if (sets->rage.yaw_aa == 2 || sets->rage.spinbot) // Spinbot (Continuous 360° rotation)
-		{
-			float speed = sets->rage.spin_speed > 0.f ? sets->rage.spin_speed : 25.0f;
-			spin_angle += speed;
-			if (spin_angle > 180.0f) spin_angle -= 360.0f;
-			if (spin_angle < -180.0f) spin_angle += 360.0f;
-			global::cmd->viewangles.y = spin_angle;
 		}
 		else if (sets->rage.yaw_aa == 3) // Jitter
 		{

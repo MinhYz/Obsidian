@@ -12,6 +12,8 @@ scripts/
 │   ├── neverlose_profile.ini
 │   └── global_profile.ini
 │
+├── fonts/            # Font UI (Museo500/900, GothamPro, AstriumTabs, FontAwesome)
+├── extract_css_preview.py  # Tool regenerate mesh/texture preview data (obsidian/models/player_anim_data.h)
 └── models/           # Nơi chứa các gói Custom 3D Model nhân vật
     └── cissia_zzz/   # Model Cissia (Zenless Zone Zero)
         ├── models/   # Chứa file .mdl, .vtx, .vvd

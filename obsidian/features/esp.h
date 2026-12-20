@@ -22,7 +22,7 @@ namespace esp
 			if (!collideable) return;
 
 			this->origin = entity->get_abs_origin();
-			if (class_id == CCSPlayer)
+			if (class_id == get_ccsplayer_class_id())
 			{
 				this->max_origin = this->origin + Vector(0, 0, collideable->obb_maxs().z);
 				this->origin.z -= 10.f;
@@ -39,7 +39,7 @@ namespace esp
 		{
 			cvector screen, max_screen;
 
-			if (class_id == CCSPlayer)
+			if (class_id == get_ccsplayer_class_id())
 			{
 				bool w2s_origin = w2s(origin, screen);
 				bool w2s_head = w2s(max_origin, max_screen);
@@ -62,7 +62,10 @@ namespace esp
 					screen.y = max_screen.y + estimated_height;
 				}
 
+				if (!std::isfinite(screen.y) || !std::isfinite(max_screen.y) || !std::isfinite(screen.x))
+					return false;
 				height = (int)(screen.y - max_screen.y);
+				if (height <= 0 || height > 100000) return false;
 				width = height / 4;
 
 				left = (int)(screen.x - width);
@@ -70,6 +73,8 @@ namespace esp
 				top = (int)max_screen.y;
 				bottom = (int)screen.y;
 				centerx = (int)screen.x;
+				if (abs(left) > 100000 || abs(right) > 100000 || abs(top) > 100000 || abs(bottom) > 100000)
+					return false;
 			}
 			else
 			{
@@ -93,7 +98,12 @@ namespace esp
 		bool visible(centity* entity, matrix3x4_t matrix[128] = nullptr)
 		{
 			if (!entity) return false;
-			if (!is_hitbox_visible(entity, hitbox_head, matrix) && 
+			if (matrix)
+			{
+				cvector head = entity->get_head_center(matrix);
+				if (!head.IsZero() && is_visible(entity, head)) return true;
+			}
+			if (!is_hitbox_visible(entity, hitbox_head, matrix) &&
 				!is_hitbox_visible(entity, hitbox_stomach, matrix))
 				return false;
 
@@ -130,6 +140,7 @@ namespace esp
 		float time;
 	};
 	inline std::deque<trail_node> local_trail;
+	inline std::mutex fx_mutex;
 
 	struct bullet_tracer_t {
 		cvector start;
@@ -149,12 +160,16 @@ namespace esp
 
 	inline void add_bullet_tracer(const cvector& start, const cvector& end, color col)
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		bullet_tracers.push_back({ start, end, global::realtime, col });
+		while (bullet_tracers.size() > 256) bullet_tracers.pop_front();
 	}
 
 	inline void add_damage_indicator(const cvector& pos, int damage, bool headshot)
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		damage_popups.push_back({ pos, damage, headshot, global::realtime });
+		while (damage_popups.size() > 128) damage_popups.pop_front();
 	}
 
 	struct kill_fx_t {
@@ -167,7 +182,21 @@ namespace esp
 
 	inline void add_kill_effect(const cvector& pos, int type, color col)
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		kill_effects.push_back({ pos, global::realtime, type, col });
+		while (kill_effects.size() > 64) kill_effects.pop_front();
+	}
+
+	inline cvector last_shot_eye_pos(0, 0, 0);
+
+	inline void clear_effects()
+	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
+		bullet_tracers.clear();
+		damage_popups.clear();
+		kill_effects.clear();
+		local_trail.clear();
+		last_shot_eye_pos = cvector(0, 0, 0);
 	}
 
 	inline float screen_hit_time = 0.0f;
@@ -185,6 +214,9 @@ namespace esp
 		}
 
 		cvector cur_pos = global::local->get_origin() + cvector(0.0f, 0.0f, 15.0f);
+		// #45/#61: nhảy đột ngột (respawn/teleport) -> clear trail, tránh đường cắt ngang map
+		if (!local_trail.empty() && (local_trail.back().pos - cur_pos).Length() > 150.0f)
+			local_trail.clear();
 		if (local_trail.empty() || (local_trail.back().pos - cur_pos).Length() > 5.0f)
 		{
 			local_trail.push_back({ cur_pos, global::realtime });
@@ -201,6 +233,8 @@ namespace esp
 		for (size_t i = 0; i < local_trail.size() - 1; i++)
 		{
 			cvector s1, s2;
+			if ((local_trail[i].pos - local_trail[i + 1].pos).Length() > 150.0f)
+				continue;
 			if (w2s(local_trail[i].pos, s1) && w2s(local_trail[i + 1].pos, s2))
 			{
 				float progress = (float)i / (float)local_trail.size();
@@ -295,7 +329,14 @@ namespace esp
 		}
 	}
 
-	void draw_3d_devil_horns(cvector head_pos, color col, float size)
+	inline cvector rotate_yaw_offset(float lx, float ly, float lz, float yaw_deg)
+	{
+		float rad = yaw_deg * ((float)M_PI / 180.0f);
+		float c = cosf(rad), sn = sinf(rad);
+		return cvector(lx * c - ly * sn, lx * sn + ly * c, lz);
+	}
+
+	void draw_3d_devil_horns(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
 	{
 		const int num_rings = 7;
 		const int pts_per_ring = 6;
@@ -324,12 +365,12 @@ namespace esp
 					float py = cy + sinf(angle) * (ring_radius * 0.85f);
 					float pz = cz + sinf(angle * 2.0f) * 0.4f * sc;
 
-					rings[r][p] = head_pos + cvector(px, py, pz + 4.0f);
+					rings[r][p] = head_pos + rotate_yaw_offset(px, py, pz + 4.0f, yaw_deg);
 					v_rings[r][p] = w2s(rings[r][p], s_rings[r][p]);
 				}
 			}
 
-			cvector tip = head_pos + cvector(s * 12.2f * sc, -10.5f * sc, (21.0f * sc) + 4.0f);
+			cvector tip = head_pos + rotate_yaw_offset(s * 12.2f * sc, -10.5f * sc, (21.0f * sc) + 4.0f, yaw_deg);
 			cvector s_tip;
 			bool v_tip = w2s(tip, s_tip);
 
@@ -364,7 +405,7 @@ namespace esp
 		}
 	}
 
-	void draw_3d_crown(cvector head_pos, color col, float size)
+	void draw_3d_crown(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
 	{
 		cvector center = head_pos + cvector(0.0f, 0.0f, 8.5f);
 		const int points = 10;
@@ -378,14 +419,14 @@ namespace esp
 		for (int i = 0; i < points; i++)
 		{
 			float a = rot + (float)i * (2.0f * (float)M_PI / (float)points);
-			base_pts[i] = center + cvector(cosf(a) * size, sinf(a) * size, 0.0f);
+			base_pts[i] = center + rotate_yaw_offset(cosf(a) * size, sinf(a) * size, 0.0f, yaw_deg);
 			v_base[i] = w2s(base_pts[i], s_base[i]);
 		}
 
 		for (int i = 0; i < 5; i++)
 		{
 			float a = rot + (float)i * (2.0f * (float)M_PI / 5.0f);
-			peak_pts[i] = center + cvector(cosf(a) * (size * 1.15f), sinf(a) * (size * 1.15f), 6.5f);
+			peak_pts[i] = center + rotate_yaw_offset(cosf(a) * (size * 1.15f), sinf(a) * (size * 1.15f), 6.5f, yaw_deg);
 			v_peak[i] = w2s(peak_pts[i], s_peak[i]);
 		}
 
@@ -413,14 +454,14 @@ namespace esp
 		}
 	}
 
-	void draw_3d_cat_ears(cvector head_pos, color col, float size)
+	void draw_3d_cat_ears(cvector head_pos, color col, float size, float yaw_deg = 0.0f)
 	{
 		for (int side = -1; side <= 1; side += 2)
 		{
 			float s = (float)side;
-			cvector b_in = head_pos + cvector(s * 2.5f, 0.0f, 5.0f);
-			cvector b_out = head_pos + cvector(s * 7.5f, 0.0f, 5.0f);
-			cvector tip = head_pos + cvector(s * (6.0f + size * 0.2f), 0.0f, 6.0f + size);
+			cvector b_in = head_pos + rotate_yaw_offset(s * 2.5f, 0.0f, 5.0f, yaw_deg);
+			cvector b_out = head_pos + rotate_yaw_offset(s * 7.5f, 0.0f, 5.0f, yaw_deg);
+			cvector tip = head_pos + rotate_yaw_offset(s * (6.0f + size * 0.2f), 0.0f, 6.0f + size, yaw_deg);
 
 			cvector s_in, s_out, s_tip;
 			if (w2s(b_in, s_in) && w2s(b_out, s_out) && w2s(tip, s_tip))
@@ -430,7 +471,7 @@ namespace esp
 				surf::prim::line((int)s_in.x, (int)s_in.y, (int)s_out.x, (int)s_out.y, col);
 
 				// Inner ear pink glow
-				cvector in_tip = head_pos + cvector(s * (5.5f + size * 0.15f), 0.5f, 5.5f + size * 0.7f);
+				cvector in_tip = head_pos + rotate_yaw_offset(s * (5.5f + size * 0.15f), 0.5f, 5.5f + size * 0.7f, yaw_deg);
 				cvector s_intip;
 				if (w2s(in_tip, s_intip))
 				{
@@ -448,8 +489,9 @@ namespace esp
 		float t = global::realtime * 3.2f;
 		float flap = sinf(t);
 
+		// #45: chỉ dùng yaw, bỏ pitch để cánh không cắm xuống đất khi nhìn xuống / Pitch Down AA
 		Vector forward, right, up;
-		AngleVectors(angles, &forward, &right, &up);
+		AngleVectors(qangle(0.0f, angles.y, 0.0f), &forward, &right, &up);
 
 		for (int side = -1; side <= 1; side += 2)
 		{
@@ -561,6 +603,7 @@ namespace esp
 
 	void draw_bullet_tracers_and_impacts()
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		while (!bullet_tracers.empty() && (global::realtime - bullet_tracers.front().time) > sets->visuals.bullet_tracers_duration)
 		{
 			bullet_tracers.pop_front();
@@ -591,6 +634,7 @@ namespace esp
 
 	void draw_damage_indicators()
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		if (!sets->visuals.damage_indicator)
 		{
 			damage_popups.clear();
@@ -615,13 +659,14 @@ namespace esp
 				int alpha = (int)(progress * 255.0f);
 				string txt = (dp.headshot ? "HEAD! -" : "-") + to_string(dp.damage);
 				color col = dp.headshot ? color(255, 30, 30, alpha) : sets->visuals.damage_indicator_color.with_alpha(alpha);
-				surf::font::draw(surf::font::esp, (int)screen_pos.x, (int)screen_pos.y, col, DT_CENTER | DT_VCENTER, txt.c_str());
+				surf::font::draw(surf::font::esp, (int)screen_pos.x, (int)screen_pos.y, col, DT_CENTER | DT_VCENTER, "%s", txt.c_str());
 			}
 		}
 	}
 
 	void draw_kill_effects()
 	{
+		std::lock_guard<std::mutex> lk(fx_mutex);
 		if (sets->visuals.kill_effect == 0)
 		{
 			kill_effects.clear();
@@ -721,7 +766,15 @@ namespace esp
 		}
 
 		cvector s_start, s_end;
-		if (w2s(eye + cvector(0.0f, 0.0f, -4.0f), s_start) && w2s(end, s_end))
+		bool got_end = w2s(end, s_end);
+		bool got_start = w2s(eye + fwd * 12.0f, s_start);
+		if (!got_start)
+		{
+			// Firstperson: điểm bắt đầu sát near-plane không w2s được -> neo góc dưới-phải màn hình
+			s_start = cvector((float)global::screen.right * 0.78f, (float)global::screen.bottom * 0.86f, 0.0f);
+			got_start = true;
+		}
+		if (got_start && got_end)
 		{
 			surf::prim::line((int)s_start.x, (int)s_start.y, (int)s_end.x, (int)s_end.y, sets->visuals.laser_sight_color);
 			surf::prim::line((int)s_start.x, (int)s_start.y + 1, (int)s_end.x, (int)s_end.y + 1, sets->visuals.laser_sight_color.with_alpha(120));
@@ -816,6 +869,7 @@ namespace esp
 
 	void draw_sounds()
 	{
+		std::lock_guard<std::mutex> lk(server::sounds_mutex);
 		if (server::sounds.empty()) return;
 
 		auto it = server::sounds.begin();
@@ -873,6 +927,132 @@ namespace esp
 		else return to;
 	}
 
+	inline void draw_circle_screen(float cx, float cy, float radius, color col, int segments = 48)
+	{
+		if (radius < 2.0f || segments < 8) return;
+		const float step = 6.28318530718f / (float)segments;
+		for (int i = 0; i < segments; i++)
+		{
+			float a1 = step * (float)i, a2 = step * (float)(i + 1);
+			surf::prim::line((int)(cx + cosf(a1) * radius), (int)(cy + sinf(a1) * radius),
+				(int)(cx + cosf(a2) * radius), (int)(cy + sinf(a2) * radius), col);
+		}
+	}
+
+	// Vẽ FOV circle (Legit draw_fov) & FOV circle visuals — gọi mỗi frame kể cả khi visuals tắt
+	inline void draw_screen_overlays()
+	{
+		int w = global::screen.right, h = global::screen.bottom;
+		if (w <= 0 || h <= 0) return;
+		float cx = w * 0.5f, cy = h * 0.5f;
+		float half_w = w * 0.5f;
+		if (sets->legit.enabled && sets->legit.aim.draw_fov && sets->legit.aim.fov > 0.0f)
+		{
+			float deg = max(1.0f, min(80.0f, sets->legit.aim.fov));
+			float radius = half_w * tanf(deg * 0.5f * ((float)M_PI / 180.0f)) / tanf(45.0f * ((float)M_PI / 180.0f));
+			draw_circle_screen(cx, cy, radius, color::lm().with_alpha(220));
+		}
+		if (sets->visuals.enabled && sets->visuals.fov_circle)
+		{
+			float deg = sets->legit.aim.fov > 0.0f ? max(1.0f, min(80.0f, sets->legit.aim.fov)) : 10.0f;
+			float radius = half_w * tanf(deg * 0.5f * ((float)M_PI / 180.0f)) / tanf(45.0f * ((float)M_PI / 180.0f));
+			draw_circle_screen(cx, cy, radius, sets->visuals.fov_circle_color.with_alpha(200));
+		}
+	}
+
+	// Dự đoán đường bay lựu đạn đang cầm (grenade_trajectory)
+	inline void draw_grenade_trajectory()
+	{
+		if (!sets->visuals.grenade_trajectory || !global::local || !global::local->valid() || !_engine) return;
+		auto w = global::local->get_weapon();
+		if (!w) return;
+		int id = w->get_weaponid();
+		if (id != weapon_he_grenade && id != weapon_flashbang && id != weapon_smoke_grenade) return;
+		if (w->get_clip1() == 0) return;
+
+		qangle va;
+		_engine->get_viewangles(va);
+		cvector fwd;
+		anglevectors(va, &fwd);
+		cvector pos = global::local->get_eye_pos();
+		cvector vel = fwd * 750.0f + global::local->get_velocity();
+		const float dt = 0.05f;
+		color col = sets->visuals.grenade_trajectory_color.with_alpha(200);
+		int last_x = 0, last_y = 0; bool have_last = false;
+		for (int step = 0; step < 80; step++)
+		{
+			cvector next = pos + vel * dt;
+			vel.z -= 800.0f * dt;
+			// Trace va chạm để dừng quỹ đạo
+			if (_engine_trace)
+			{
+				ray_t ray;
+				ray.Init(pos, next);
+				itracefilter filter;
+				filter.skip = global::local;
+				trace_t tr = {};
+				_engine_trace->trace_ray(ray, MASK_SOLID, &filter, &tr);
+				if (tr.fraction < 1.0f) { next = tr.endpos; }
+			}
+			cvector scr;
+			if (w2s(next, scr))
+			{
+				int x = (int)scr.x, y = (int)scr.y;
+				if (have_last)
+				{
+					// vẽ đường nối gần nhau bằng các đoạn ngắn
+					surf::prim::line(last_x, last_y, x, y, col);
+				}
+				else
+				{
+					surf::prim::filled_box(x - 1, y - 1, x + 2, y + 2, col);
+				}
+				last_x = x; last_y = y; have_last = true;
+			}
+			pos = next;
+			if (step > 8 && vel.z < -900.0f) break;
+		}
+	}
+
+	// Cảnh báo lựu đạn HE/flash ở gần local (grenade_warning)
+	inline void draw_grenade_warnings()
+	{
+		if (!sets->visuals.grenade_warning || !global::local || !global::local->valid() || !_ent_list || !_engine) return;
+		int highest = _ent_list->get_highest_entity_index();
+		if (highest > 1024) highest = 1024;
+		cvector local_pos = global::local->get_origin();
+		if (local_pos.IsZero()) return;
+		int best_kind = 0;
+		float best_dist = 1e9f;
+		for (int id = 0; id <= highest; id++)
+		{
+			centity* ent = _ent_list->get_centity(id);
+			if (!ent || IsBadReadPtr(ent, 0x10)) continue;
+			if (offsets::owner_entity)
+			{
+				DWORD owner = *(DWORD*)((DWORD)ent + offsets::owner_entity);
+				if (owner != 0xFFFFFFFF) continue; // bỏ qua lựu đạn đang cầm trên tay
+			}
+			int kind = get_grenade_kind(ent);
+			if (kind != 1 && kind != 2) continue;
+			cvector o = ent->get_origin();
+			if (o.IsZero()) continue;
+			float d = (o - local_pos).Length();
+			float radius = (kind == 1) ? 450.0f : 600.0f;
+			if (d < radius && d < best_dist)
+			{
+				best_dist = d;
+				best_kind = kind;
+			}
+		}
+		if (!best_kind) return;
+		const char* label = (best_kind == 1) ? "GRENADE" : "FLASHBANG";
+		color col = (best_kind == 1) ? color(255, 40, 40, 255) : color(255, 230, 0, 255);
+		int cx = global::screen.right / 2;
+		int cy = global::screen.bottom / 2 + 70;
+		surf::font::draw(surf::font::esp, cx, cy, col, DT_CENTER | DT_VCENTER, "%s %du", label, (int)best_dist);
+	}
+
 	void draw()
 	{
 		if (!sets->visuals.enabled || !_engine || !_engine->in_game() || !_ent_list)
@@ -887,6 +1067,8 @@ namespace esp
 		draw_kill_effects();
 		draw_laser_sight();
 		draw_screen_hit_pulse();
+		draw_grenade_trajectory();
+		draw_grenade_warnings();
 
 		centity* entity = nullptr;
 		iclientnetworkable* networkable = nullptr;
@@ -902,7 +1084,9 @@ namespace esp
 		bool world_filters = sets->visuals.esp_filter[1] || sets->visuals.esp_filter[2] || sets->visuals.esp_filter[3] || sets->visuals.esp_filter[4] || sets->visuals.esp_filter[5] || sets->visuals.bomb_timer;
 		int max_clients = _engine->get_max_clients();
 		int highest_ent = _ent_list->get_highest_entity_index();
-		int max_ents = world_filters ? ((highest_ent + 1 < 512) ? (highest_ent + 1) : 512) : ((max_clients + 1 < 65) ? (max_clients + 1) : 65);
+		// #42: bỏ giới hạn cứng 512 -> dùng highest_ent + 1 (clamp 2048) để không mất entity index cao
+		if (highest_ent > 2048) highest_ent = 2048;
+		int max_ents = world_filters ? max(0, highest_ent + 1) : ((max_clients + 1 < 65) ? (max_clients + 1) : 65);
 		if (max_ents <= 0) return;
 
 		bool local_alive = (global::local && global::local->valid());
@@ -929,10 +1113,22 @@ namespace esp
 			if (!name) continue;
 
 			int alpha_idx = (id >= 0 && id < 64) ? id : 64;
+			int ccs_id = get_ccsplayer_class_id();
+			int sc4_id = get_plantedc4_class_id();
+			if (ccs_id != CCSPlayer && class_id == ccs_id) class_id = CCSPlayer;
+			if (sc4_id != CPlantedC4 && class_id == sc4_id) class_id = CPlantedC4;
 
 			bool is_teammate = (local_alive && local_team > 1 && entity->get_team() == local_team);
 
-			if ((class_id == CPlantedC4 && ((!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer) || !events::bomb_timer::planted)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.asian_hat && !sets->visuals.head_accessory && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate && !sets->visuals.asian_hat && !sets->visuals.head_accessory))))
+			// #42: bỏ qua đồ vật đang có chủ (súng/lựu/C4 trong tay người chơi)
+			if (class_id != CCSPlayer && offsets::owner_entity)
+			{
+				DWORD owner = *(DWORD*)((DWORD)entity + offsets::owner_entity);
+				if (owner != 0xFFFFFFFF)
+					continue;
+			}
+
+			if ((class_id == CPlantedC4 && (!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.head_accessory && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate && !sets->visuals.head_accessory))))
 			{
 				alpha[alpha_idx] = 0;
 				continue;
@@ -953,21 +1149,20 @@ namespace esp
 
 				// 3D Head Accessories & Attachments (Unified Combo Selection)
 				int acc_mode = sets->visuals.head_accessory;
-				if (acc_mode == 0)
-				{
-					if (sets->visuals.asian_hat) acc_mode = 1;
-					else if (sets->visuals.halo_ring) acc_mode = 2;
-					else if (sets->visuals.devil_horns) acc_mode = 3;
-					else if (sets->visuals.crown) acc_mode = 4;
-					else if (sets->visuals.cat_ears) acc_mode = 5;
-				}
 
 				if (acc_mode > 0 && entity->valid())
 				{
 					bool allow_hat = (id == global::local_id) ? sets->visuals.thirdperson : (!is_teammate || sets->visuals.friends);
 					if (allow_hat)
 					{
-						cvector head_pos = has_matrix ? entity->get_hitbox(hitbox_head, matrix) : (entity->get_eye_pos() + cvector(0, 0, 4.0f));
+						float ent_yaw = entity->get_angles().y;
+						if (id == global::local_id)
+						{
+							if (sets->visuals.thirdperson && (sets->rage.anti_aim || sets->rage.spinbot || sets->rage.yaw_aa != 0))
+								ent_yaw = global::last_sent_angles.y;
+							else { qangle va; _engine->get_viewangles(va); ent_yaw = va.y; }
+						}
+						cvector head_pos = has_matrix ? entity->get_head_center(matrix) : (entity->get_eye_pos() + cvector(0, 0, 4.0f));
 						if (!head_pos.IsZero())
 						{
 							color acc_col = sets->visuals.head_accessory_color;
@@ -985,7 +1180,7 @@ namespace esp
 
 								for (int i = 0; i < s_hat_points; i++)
 								{
-									cvector rim_pos = head_pos + cvector(s_hat_cos[i] * acc_sz, s_hat_sin[i] * acc_sz, 0.0f);
+									cvector rim_pos = head_pos + rotate_yaw_offset(s_hat_cos[i] * acc_sz, s_hat_sin[i] * acc_sz, 0.0f, ent_yaw);
 									rim_valid[i] = w2s(rim_pos, rim_screens[i]);
 								}
 
@@ -1045,15 +1240,15 @@ namespace esp
 							}
 							else if (acc_mode == 3) // Devil Horns
 							{
-								draw_3d_devil_horns(head_pos, acc_col, acc_sz * 0.5f);
+								draw_3d_devil_horns(head_pos, acc_col, acc_sz * 0.5f, ent_yaw);
 							}
 							else if (acc_mode == 4) // Royal Crown
 							{
-								draw_3d_crown(head_pos, acc_col, acc_sz * 0.7f);
+								draw_3d_crown(head_pos, acc_col, acc_sz * 0.7f, ent_yaw);
 							}
 							else if (acc_mode == 5) // Cyber Cat Ears
 							{
-								draw_3d_cat_ears(head_pos, acc_col, acc_sz * 0.5f);
+								draw_3d_cat_ears(head_pos, acc_col, acc_sz * 0.5f, ent_yaw);
 							}
 						}
 					}
@@ -1089,6 +1284,7 @@ namespace esp
 				// Skeleton ESP (Xương người)
 				if (sets->visuals.skeleton && entity->valid() && has_matrix)
 				{
+					cvector studio_head = entity->get_head_center(matrix);
 					static const int bones[][2] = {
 						{ hitbox_head, hitbox_neck },
 						{ hitbox_neck, hitbox_upper_chest },
@@ -1108,7 +1304,7 @@ namespace esp
 					color skel_col = p_color.with_alpha(skel_alpha);
 					for (int b = 0; b < 12; b++)
 					{
-						cvector p1_3d = entity->get_hitbox(bones[b][0], matrix);
+						cvector p1_3d = (b == 0 && !studio_head.IsZero()) ? studio_head : entity->get_hitbox(bones[b][0], matrix);
 						cvector p2_3d = entity->get_hitbox(bones[b][1], matrix);
 						cvector p1_2d, p2_2d;
 						if (!p1_3d.IsZero() && !p2_3d.IsZero() && w2s(p1_3d, p1_2d) && w2s(p2_3d, p2_2d))
@@ -1118,7 +1314,7 @@ namespace esp
 					}
 				}
 
-				box = cbox(entity, CCSPlayer);
+				box = cbox(entity, ccs_id);
 				if (!box.construct_points())
 				{
 					if (sets->visuals.offscreen_esp && id != global::local_id)
@@ -1127,11 +1323,24 @@ namespace esp
 					}
 					continue;
 				}
+				// #44: địch ở phía trước camera nhưng ngoài màn hình -> vẫn vẽ OOF arrow
+				if (sets->visuals.offscreen_esp && id != global::local_id &&
+					(box.right < 0 || box.left > global::screen.right || box.bottom < 0 || box.top > global::screen.bottom))
+				{
+					draw_oof_arrow(entity, p_color);
+				}
 
 				player_info_t info;
 				if (sets->visuals.esp_show[0] && _engine->get_playerinfo(id, &info))
 				{
-					surf::font::draw(surf::font::esp, box.centerx, box.top - 2, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", str(info.name).substr(0, 25).c_str());
+					if (sets->visuals.name_pos == 0) // Top
+						surf::font::draw(surf::font::esp, box.centerx, box.top - 2, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", str(info.name).substr(0, 25).c_str());
+					else if (sets->visuals.name_pos == 1) // Bottom
+						surf::font::draw(surf::font::esp, box.centerx, box.bottom + 2, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_TOP, "%s", str(info.name).substr(0, 25).c_str());
+					else if (sets->visuals.name_pos == 2) // Right
+						surf::font::draw(surf::font::esp, box.right + 4, (box.top + box.bottom) / 2, color::ptext().with_alpha(alpha[alpha_idx]), DT_LEFT | DT_VCENTER, "%s", str(info.name).substr(0, 25).c_str());
+					else // Left
+						surf::font::draw(surf::font::esp, box.left - 4, (box.top + box.bottom) / 2, color::ptext().with_alpha(alpha[alpha_idx]), DT_RIGHT | DT_VCENTER, "%s", str(info.name).substr(0, 25).c_str());
 				}
 
 				if (sets->visuals.esp_show[1])
@@ -1141,19 +1350,40 @@ namespace esp
 					surf::prim::bordered_box(box.left + 1, box.top + 1, box.right - 1, box.bottom - 1, color::outline().with_alpha(alpha[alpha_idx]));
 				}
 
+				int hp_val = entity->get_hp();
+				int ap_val = entity->get_armor();
 				if (sets->visuals.esp_bar[0])
 				{
-					bar<int>(true, true, box.left - 8, box.top, box.left - 3, box.bottom, (float)entity->get_hp(), 100.f, color(0, 200, 0).with_alpha(alpha[alpha_idx]), color(0, 50, 0).with_alpha(alpha[alpha_idx]));
+					color hp_front = color(0, 200, 0).with_alpha(alpha[alpha_idx]);
+					color hp_back = color(0, 50, 0).with_alpha(alpha[alpha_idx]);
+					int hb = sets->visuals.health_bar_pos;
+					int style = sets->visuals.hp_text_style;
+					int bx1, by1, bx2, by2;
+					if (hb == 0) { bx1 = box.left - 8; by1 = box.top; bx2 = box.left - 3; by2 = box.bottom; }
+					else if (hb == 1) { bx1 = box.right + 3; by1 = box.top; bx2 = box.right + 8; by2 = box.bottom; }
+					else if (hb == 2) { bx1 = box.left; by1 = box.top - 8; bx2 = box.right; by2 = box.top - 3; }
+					else { bx1 = box.left; by1 = box.bottom + 3; bx2 = box.right; by2 = box.bottom + 8; }
+					bar<int>(hb < 2, hb == 0, bx1, by1, bx2, by2, (float)hp_val, 100.f, hp_front, hp_back, style == 0 ? "%i" : "");
+					if (style == 1)
+						surf::font::draw(surf::font::esp, (bx1 + bx2) / 2, (by1 + by2) / 2, color(255, 255, 255).with_alpha(alpha[alpha_idx]), DT_CENTER | DT_VCENTER, "%d", hp_val);
+					else if (style == 2)
+						surf::font::draw(surf::font::esp, box.centerx, box.bottom + 2, hp_front + 20, DT_CENTER | DT_TOP, "%d", hp_val);
 				}
 
-				if (sets->visuals.esp_bar[1] && entity->get_armor() > 0)
+				if (sets->visuals.esp_bar[1] && ap_val > 0)
 				{
-					bar<int>(true, false, box.right + 3, box.top, box.right + 8, box.bottom, (float)entity->get_armor(), 100.f, color::text().with_alpha(alpha[alpha_idx]) + 10, color::disabled().with_alpha(alpha[alpha_idx]));
+					color ap_front = color::text().with_alpha(alpha[alpha_idx]) + 10;
+					color ap_back = color::disabled().with_alpha(alpha[alpha_idx]);
+					int ab = sets->visuals.armor_bar_pos;
+					if (ab == 0) bar<int>(true, true, box.left - 16, box.top, box.left - 11, box.bottom, (float)ap_val, 100.f, ap_front, ap_back);
+					else if (ab == 1) bar<int>(true, false, box.right + 3, box.top, box.right + 8, box.bottom, (float)ap_val, 100.f, ap_front, ap_back);
+					else if (ab == 2) bar<int>(false, false, box.left, box.top - 8, box.right, box.top - 3, (float)ap_val, 100.f, ap_front, ap_back);
+					else bar<int>(false, false, box.left, box.bottom + 3, box.right, box.bottom + 8, (float)ap_val, 100.f, ap_front, ap_back);
 				}
 
+				auto weapon = entity->get_weapon();
 				if (sets->visuals.esp_show[2] || sets->visuals.esp_bar[2])
 				{
-					auto weapon = entity->get_weapon();
 					if (weapon)
 					{
 						if (sets->visuals.esp_bar[2])
@@ -1171,7 +1401,15 @@ namespace esp
 
 						if (sets->visuals.esp_show[2])
 						{
-							surf::font::draw(surf::font::esp, box.centerx, box.bottom + 1, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER, weapon->get_name().c_str());
+							const char* wname = weapon->get_name().c_str();
+							if (sets->visuals.weapon_pos == 0)
+								surf::font::draw(surf::font::esp, box.centerx, box.top - 16, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", wname);
+							else if (sets->visuals.weapon_pos == 2)
+								surf::font::draw(surf::font::esp, box.right + 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_LEFT, "%s", wname);
+							else if (sets->visuals.weapon_pos == 3)
+								surf::font::draw(surf::font::esp, box.left - 4, box.bottom - 10, color::ptext().with_alpha(alpha[alpha_idx]), DT_RIGHT, "%s", wname);
+							else
+								surf::font::draw(surf::font::esp, box.centerx, box.bottom + 1, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER, "%s", wname);
 						}
 					}
 				}
@@ -1182,8 +1420,7 @@ namespace esp
 
 				if (sets->visuals.flag_hk)
 				{
-					int armor = entity->get_armor();
-					if (armor > 0)
+					if (ap_val > 0)
 					{
 						surf::font::draw(surf::font::esp, flag_x, flag_y, color(0, 200, 255).with_alpha(alpha[alpha_idx]), NULL, "HK");
 						flag_y += 11;
@@ -1196,11 +1433,31 @@ namespace esp
 					flag_y += 11;
 				}
 
-				if (sets->visuals.flag_flashed)
+				if (sets->visuals.flag_scoped && entity->is_scoped())
 				{
+					surf::font::draw(surf::font::esp, flag_x, flag_y, color(80, 200, 255).with_alpha(alpha[alpha_idx]), NULL, "SCOPED");
+					flag_y += 11;
+				}
+
+				if (sets->visuals.flag_reloading && weapon && weapon->is_reloading())
+				{
+					surf::font::draw(surf::font::esp, flag_x, flag_y, color(255, 170, 40).with_alpha(alpha[alpha_idx]), NULL, "RELOAD");
+					flag_y += 11;
+				}
+
+				if (sets->visuals.flag_flashed && offsets::flash_duration && offsets::flash_max_alpha)
+				{
+					static float prev_dur[65] = {};
+					static float flash_start[65] = {};
 					float flash_alpha = *(float*)((DWORD)entity + offsets::flash_max_alpha);
 					float flash_duration = *(float*)((DWORD)entity + offsets::flash_duration);
-					if (flash_duration > 0.5f || flash_alpha > 50.0f)
+					int fi = (id >= 0 && id < 65) ? id : 64;
+					if (flash_duration > 0.01f && fabsf(flash_duration - prev_dur[fi]) > 0.01f)
+						flash_start[fi] = global::curtime;
+					prev_dur[fi] = flash_duration;
+					// #43: m_flFlashDuration không tự đếm về 0 & m_flFlashMaxAlpha mặc định 255 -> dùng mốc thời gian
+					bool is_blind = flash_duration > 0.5f && global::curtime < (flash_start[fi] + min(flash_duration, 5.0f)) && flash_alpha > 0.0f;
+					if (is_blind)
 					{
 						surf::font::draw(surf::font::esp, flag_x, flag_y, color(255, 230, 0).with_alpha(alpha[alpha_idx]), NULL, "BLIND");
 						flag_y += 11;
@@ -1224,9 +1481,12 @@ namespace esp
 				{
 					cvector screen(0, 0, 0);
 
-					if (sets->legit.backtrack.style[3])
+					if (sets->legit.backtrack.style[3] && global::cmd && id >= 0 && id < 64 && sets->legit.backtrack.ticks > 0)
 					{
-						crecord record = records[id][min(13, max(0, (global::cmd->tick_count - sets->legit.backtrack.ticks + 1) % sets->legit.backtrack.ticks))];
+						int ticks_c = max(1, min(14, sets->legit.backtrack.ticks));
+						int slot = ((global::cmd->tick_count % 14) - ticks_c + 1) % 14;
+						if (slot < 0) slot += 14;
+						crecord record = records[id][slot];
 						if (record.is_valid(entity) && record.have_matrix && record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, record.hitbox_matrix), screen))
 						{
 							surf::prim::filled_box((int)screen.x - 3, (int)screen.y - 3, (int)screen.x + 3, (int)screen.y + 3, color::outline().with_alpha(alpha[alpha_idx]));
@@ -1311,11 +1571,14 @@ namespace esp
 					draw_item_sky_beam(entity->get_origin(), sets->visuals.item_light_beams_color);
 				}
 
+				events::bomb_timer::planted = true;
 				if (events::bomb_timer::explosion_time == 0.f)
 				{
 					events::bomb_timer::f_exp_time = entity->get_c4_timer_length();
 					events::bomb_timer::explosion_time = entity->get_c4_blow_time();
 				}
+				if (events::bomb_timer::explosion_time > 0.f && events::bomb_timer::explosion_time < global::curtime)
+					events::bomb_timer::planted = false;
 
 				if (!sets->visuals.esp_filter[4])
 					continue;
@@ -1345,7 +1608,7 @@ namespace esp
 			}
 			case CBaseAnimating:
 			{
-				if (!sets->visuals.esp_filter[5] || (sets->visuals.defuser_only_if_need && (!global::local->valid() || global::local->get_team() != 3 || global::local->have_defuser())))
+				if (!sets->visuals.esp_filter[5] || (sets->visuals.defuser_only_if_need && (!global::local || !global::local->valid() || global::local->get_team() != 3 || global::local->have_defuser())))
 					continue;
 
 				auto model = entity->get_model();
@@ -1382,7 +1645,7 @@ namespace esp
 				sname = (class_id == CAK47 || class_id == CDEagle) ? sname.substr(1) : sname.substr(7);
 				transform(sname.begin(), sname.end(), sname.begin(), change_case);
 
-				surf::font::draw(surf::font::esp, box.centerx, box.top - 2, color::ptext(), DT_CENTER | DT_BOTTOM, sname.c_str());
+				surf::font::draw(surf::font::esp, box.centerx, box.top - 2, color::ptext(), DT_CENTER | DT_BOTTOM, "%s", sname.c_str());
 
 				surf::prim::bordered_box(box.left - 1, box.top - 1, box.right + 1, box.bottom + 1, color::outline());
 				surf::prim::bordered_box(box.left, box.top, box.right, box.bottom, color::enabled());

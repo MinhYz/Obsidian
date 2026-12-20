@@ -5,9 +5,24 @@
 #include "trigger.h"
 namespace legit
 {
-	void start()
+	// #22: nếu pattern lock_cursor trượt thì fallback theo trạng thái menu (không khóa im Legit/Misc)
+	inline bool cursor_locked()
 	{
-		if (!global::lock_cursor || !*global::lock_cursor || !global::local || !global::local->valid() || !sets->legit.enabled || !global::weapon || (server::local.type == weap_max || (server::local.type == weap_misc && global::weapon->get_weaponid() != weapon_knife))) return;
+		if (global::lock_cursor) return *global::lock_cursor;
+		return !sets->menu.opened && !sets->menu.panic;
+	}
+
+	inline bool can_run()
+	{
+		return cursor_locked() && global::local && global::local->valid() && sets->legit.enabled && global::weapon &&
+			(server::local.type != weap_max && (server::local.type != weap_misc || global::weapon->get_weaponid() == weapon_knife));
+	}
+
+	inline void start()
+	{
+		if (global::legit_rcs_applied) global::legit_rcs_applied = false;
+		global::legit_rcs_applied = false;
+		if (!can_run()) return;
 
 		backtrack::start();
 		aimbot::start();
@@ -15,9 +30,9 @@ namespace legit
 		trigger::start();
 	}
 
-	void loop(int id, centity* entity)
+	inline void loop(int id, centity* entity)
 	{
-		if (!global::lock_cursor || !*global::lock_cursor || !global::local || !global::local->valid() || !sets->legit.enabled || !global::weapon || (server::local.type == weap_max || (server::local.type == weap_misc && global::weapon->get_weaponid() != weapon_knife))) return;
+		if (!can_run()) return;
 
 		if (!entity || !entity->valid())
 		{
@@ -35,41 +50,13 @@ namespace legit
 			return;
 		}
 
-		//kolonote:
-		//css fix for head triggering (bbox_maxs z component is too small)
-		//credits: me, wav
-		// (c) iwebz kolo
-		// TODO: ïîôèêñèòü ðàäè íîðì òðèããåðà
-		/*PVOID pCollisionProperty = entity->GetCollisionProperty();
-
-		PFLOAT pfvecMaxsZ = (PFLOAT)((DWORD)pCollisionProperty + 0x1C);//vecMaxs.z
-		PFLOAT pfvecMaxsZTwo = (PFLOAT)((DWORD)pCollisionProperty + 0x34);//vecMaxs2.z ???
-
-		Vector vMini, vMaxi;
-		entity->get_render_bounds(vMini, vMaxi);
-
-		if (*pfvecMaxsZ != vMaxi.z || *pfvecMaxsZTwo != vMaxi.z)
-		{
-			*pfvecMaxsZ = vMaxi.z;
-			*pfvecMaxsZTwo = vMaxi.z;
-
-			Vector vecSize;
-			VectorSubtract(vMaxi, vMini, vecSize);
-			float fNewRadius = vecSize.Length() * 0.5f;
-
-			*(PFLOAT)((DWORD)pCollisionProperty + 0x38) = fNewRadius;//m_flRadius
-
-			entity->add_eflags(0x4000);
-		}*/
-
-		//knifebot::loop(entity, hitbox_matrix);
 		backtrack::loop(id, entity, hitbox_matrix);
 		aimbot::loop(id, entity, hitbox_matrix);
 	}
 
-	void end()
+	inline void end()
 	{
-		if (!global::lock_cursor || !*global::lock_cursor || !global::local || !global::local->valid() || !sets->legit.enabled || !global::weapon || server::local.type == weap_max || (server::local.type == weap_misc && global::weapon->get_weaponid() != weapon_knife))
+		if (!can_run())
 		{
 			backtrack::draw = false;
 			return;

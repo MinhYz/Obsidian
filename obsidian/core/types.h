@@ -81,15 +81,17 @@ inline void send_key(WORD key, bool on)
 
 inline char change_case(char c)
 {
-	return std::isupper(c) ? std::tolower(c) : c;
+	return std::isupper((unsigned char)c) ? (char)std::tolower((unsigned char)c) : c;
 }
 
-// Ã¯Ã®Ã«Ã®Ã¬Ã Ã¢Ã±Ã¿
-inline const char* upper_to_lower(const char* c, int size)
+// viết thường toàn bộ chuỗi (trả về bản sao, không ghi vào vùng read-only)
+inline std::string upper_to_lower(const char* c, int size)
 {
-	char* sample = (char*)"";
+	std::string sample;
+	if (!c || size <= 0) return sample;
+	sample.resize((size_t)size);
 	for (int i = 0; i < size; i++)
-		sample[i] = (c[i] >= 'A' && c[i] <= 'Z') ? c[i] + ('a' - 'A') : c[i];
+		sample[i] = (c[i] >= 'A' && c[i] <= 'Z') ? (char)(c[i] + ('a' - 'A')) : c[i];
 	return sample;
 }
 
@@ -126,9 +128,9 @@ inline const char* upper_to_lower(const char* c, int size)
 
 static dword p_hwid = get_hwid();*/
 
-static const char* keynames[254] = 
+static const char* keynames[0xFE + 1] = 
 {
-	null, "mouse1", "mouse2", "Ã±ancel", "mouse3", "mouse4", "mouse5", null,
+	null, "mouse1", "mouse2", "cancel", "mouse3", "mouse4", "mouse5", null,
 	"backspace", "tab", null, null, "clear", null /*Ã½Ã²Ã® enter*/, null, null, "shift",
 	"control", "alt", "pause", "caps", null, null, null, null, null, null,
 	"escape", null, null, null, null, "space", "page_up", "page_down", "end", "home",
@@ -141,7 +143,7 @@ static const char* keynames[254] =
 	"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
 };
 
-static char inputkeynames[254] =
+static char inputkeynames[0xFE + 1] =
 {
 	null, null, null, null, null, null, null, null,
 	null, null, null, null, null, null /*Ã½Ã²Ã® enter*/, null, null, null,

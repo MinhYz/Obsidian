@@ -20,7 +20,7 @@ namespace rage
 #define CHAR_TEX_WOOD			'W'
 #define CHAR_TEX_GLASS			'Y'
 
-		void GetMaterialParameters(char sMaterial, float& fPenetrationPowerModifier, float& fDamageModifier)
+		inline void GetMaterialParameters(char sMaterial, float& fPenetrationPowerModifier, float& fDamageModifier)
 		{
 			switch (sMaterial)
 			{
@@ -124,9 +124,13 @@ namespace rage
 			if (!_engine_trace || !_phys || wiWeaponInfo.iDamage <= 0)
 				return 0.0f;
 
-			trace_t trace;
+			trace_t trace = {};
 			ctracefilternoplayer filter;
 			itracefilter* pTraceFilter = (itracefilter*)&filter;
+			// Filter riêng cho ClipTraceToPlayers: phải cho phép hit player (khác local)
+			itracefilter clipFilter;
+			clipFilter.skip = global::local;
+			clipFilter.target = pTarget;
 
 			Vector vSource = vStart, vDir = (vEnd - vStart), vClip;
 			float fRange = vDir.Length();
@@ -146,14 +150,23 @@ namespace rage
 
 				if (game::signatures::ClipTraceToPlayers)
 				{
-					vClip = (vDir * 40.0f) + vEnd;
-					game::signatures::ClipTraceToPlayers(vSource, vClip, 0x4600400B, pTraceFilter, &trace);
+					// ClipTraceToPlayers nhận start/end của đoạn còn lại
+					vClip = vSource + (vDir * ((vEnd - vSource).Length() + 40.0f));
+					game::signatures::ClipTraceToPlayers(vSource, vClip, 0x4600400B, &clipFilter, &trace);
 				}
 
 				if (trace.fraction >= 1.0f)
 				{
+					// fSumDist đã được trừ range modifier ở các lần xuyên tường trước đó
 					float remDist = (vEnd - vSource).Length();
-					fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, ((fSumDist + remDist) * 0.002f));
+					fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, (remDist * 0.002f));
+					scale_damage_target(hitgroup, fCurrentDamage, pTarget, get_armor_ratio(weaponid));
+					return fCurrentDamage;
+				}
+
+				// Nếu trace chạm trực tiếp target thì trả damage luôn (không cần xuyên tường)
+				if (pTarget && trace.m_pEnt == pTarget)
+				{
 					scale_damage_target(hitgroup, fCurrentDamage, pTarget, get_armor_ratio(weaponid));
 					return fCurrentDamage;
 				}
@@ -163,7 +176,9 @@ namespace rage
 
 				bool bGrate = (trace.contents & 0x8) != 0;
 				fTmpLength = fSumDist + ((fRange - fSumDist) * trace.fraction);
-				fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, (fTmpLength * 0.002f));
+				// Chỉ nhân range modifier cho phần khoảng cách tăng thêm (tránh nhân 2 lần)
+				float deltaDist = max(0.0f, fTmpLength - fSumDist);
+				fCurrentDamage *= powf(wiWeaponInfo.fRangeModifier, (deltaDist * 0.002f));
 
 				if (fTmpLength > wiWeaponInfo.fPenetrationDistance)
 					iPenetration = (iPenetration <= 0) ? iPenetration : 0;
@@ -188,7 +203,7 @@ namespace rage
 				for (float step = 6.0f; step <= 128.0f; step += 6.0f)
 				{
 					vEndPos2 = trace.endpos + (vDir * step);
-					if (!(_engine_trace->get_point_contents(vEndPos2, NULL) & 0x200400B))
+					if (!(_engine_trace->get_point_contents(vEndPos2, 0x200400B, nullptr) & 0x200400B))
 					{
 						found_exit = true;
 						break;
@@ -196,9 +211,15 @@ namespace rage
 				}
 				if (!found_exit) return 0.0f;
 
-				trace_t trace2;
+				trace_t trace2 = {};
 				ray.Init(vEndPos2, trace.endpos);
-				_engine_trace->trace_ray(ray, 0x4600400B, nullptr, &trace2);
+				{
+					// Không truyền nullptr làm tracefilter (crash trong engine)
+					itracefilter exitFilter;
+					exitFilter.skip = nullptr;
+					exitFilter.target = nullptr;
+					_engine_trace->trace_ray(ray, 0x4600400B, &exitFilter, &trace2);
+				}
 
 				if ((trace2.m_pEnt != trace.m_pEnt) && trace2.m_pEnt)
 				{

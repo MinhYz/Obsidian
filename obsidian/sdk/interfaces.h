@@ -123,10 +123,10 @@ public:
 		return vfunc< create_font_fn >(this, 66)(this);
 	}
 
-	bool set_font_glyph_set(unsigned long font, const char* windows_font_name, int tall, int weight, int blur, int scanlines, int flags)
+	bool set_font_glyph_set(unsigned long font, const char* windows_font_name, int tall, int weight, int blur, int scanlines, int flags, int nRangeMin = 0, int nRangeMax = 0)
 	{
-		typedef bool(__thiscall* set_font_glyph_set_fn)(void*, unsigned long, const char*, int, int, int, int, int);
-		return vfunc< set_font_glyph_set_fn >(this, 67)(this, font, windows_font_name, tall, weight, blur, scanlines, flags);
+		typedef bool(__thiscall* set_font_glyph_set_fn)(void*, unsigned long, const char*, int, int, int, int, int, int, int);
+		return vfunc< set_font_glyph_set_fn >(this, 67)(this, font, windows_font_name, tall, weight, blur, scanlines, flags, nRangeMin, nRangeMax);
 	}
 
 	void get_text_size(unsigned long font, const wchar_t* text, int& wide, int& tall)
@@ -296,69 +296,45 @@ public:
 		m_bDoBloomAndToneMapping = true;
 		m_bOffCenter = false;
 		m_bCacheFullSceneState = false;
-		//		m_bUseExplicitViewVector = false;
+		m_bOrtho = false;
 	}
 
-	// shared by 2D & 3D views
-
-		// left side of view window
+	// Layout khớp CS:S v92 (đã đối chiếu disasm OverrideView: origin=0x40, angles=0x4c)
+	// 0x00..0x0F: x, y, width, height
+	// 0x10: m_bOrtho | 0x14..0x23: 4 ortho bounds
+	// 0x24: m_bOffCenter | 0x28..0x37: 4 off-center bounds
+	// 0x38: fov | 0x3C: fovViewmodel | 0x40: origin | 0x4C: angles
 	int			x;
-	// top side of view window
 	int			y;
-	// width of view window
 	int			width;
-	// height of view window
 	int			height;
 
-	// the rest are only used by 3D views
-
-		// Orthographic projection?
 	bool		m_bOrtho;
-	// View-space rectangle for ortho projection.
 	float		m_OrthoLeft;
 	float		m_OrthoTop;
 	float		m_OrthoRight;
 	float		m_OrthoBottom;
 
-	// horizontal FOV in degrees
-	float		fov;
-	// horizontal FOV in degrees for in-view model
-	float		fovViewmodel;
-
-	// 3D origin of camera
-	Vector		origin;
-
-	// heading of camera (pitch, yaw, roll)
-	qangle		angles;
-	// local Z coordinate of near plane of camera
-	float		zNear;
-	// local Z coordinate of far plane of camera
-	float		zFar;
-
-	// local Z coordinate of near plane of camera ( when rendering view model )
-	float		zNearViewmodel;
-	// local Z coordinate of far plane of camera ( when rendering view model )
-	float		zFarViewmodel;
-
-	// set to true if this is to draw into a subrect of the larger screen
-	// this really is a hack, but no more than the rest of the way this class is used
-	bool		m_bRenderToSubrectOfLargerScreen;
-
-	// The aspect ratio to use for computing the perspective projection matrix
-	// (0.0f means use the viewport)
-	float		m_flAspectRatio;
-
-	// Controls for off-center projection (needed for poster rendering)
 	bool		m_bOffCenter;
 	float		m_flOffCenterTop;
 	float		m_flOffCenterBottom;
 	float		m_flOffCenterLeft;
 	float		m_flOffCenterRight;
 
-	// Control that the SFM needs to tell the engine not to do certain post-processing steps
-	bool		m_bDoBloomAndToneMapping;
+	float		fov;
+	float		fovViewmodel;
 
-	// Cached mode for certain full-scene per-frame varying state such as sun entity coverage
+	Vector		origin;
+	qangle		angles;
+
+	float		zNear;
+	float		zFar;
+	float		zNearViewmodel;
+	float		zFarViewmodel;
+
+	bool		m_bRenderToSubrectOfLargerScreen;
+	float		m_flAspectRatio;
+	bool		m_bDoBloomAndToneMapping;
 	bool		m_bCacheFullSceneState;
 };
 
@@ -448,20 +424,26 @@ public:
 		return vfunc< get_usercmd_fn >(this, 8)(this, sequence_number);
 	}
 
+	// Đã đối chiếu binary CS:S v92:
+	// CInput::CAM_IsThirdPerson (vtable idx 31) đọc byte [this+0x8D].
+	// CAM_ToThirdPerson (idx 32) set byte 0x8D = 1; CAM_ToFirstPerson (idx 33) set = 0.
 	bool* m_fCameraInThirdPerson()
 	{
-		return (bool*)((DWORD)this + 0xAD);
+		return (bool*)((DWORD)this + 0x8D);
 	}
 
-	Vector* m_vecCameraOffset()
+	// Vào/rời thirdperson bằng chính method engine (không cần sv_cheats / lệnh console)
+	void cam_to_third_person()
 	{
-		return (Vector*)((DWORD)this + 0xB0);
+		typedef void(__thiscall* cam_fn)(void*);
+		vfunc< cam_fn >(this, 32)(this);
 	}
 
-	BYTE pad_00[0xAD];
-	bool m_fCameraInThirdPerson_field;
-	BYTE pad_01[0x02];
-	Vector m_vecCameraOffset_field;
+	void cam_to_first_person()
+	{
+		typedef void(__thiscall* cam_fn)(void*);
+		vfunc< cam_fn >(this, 33)(this);
+	}
 };
 
 class imaterial_var;
@@ -680,7 +662,8 @@ public:
 
 	void get_color_modulation(float* blend)
 	{
-		typedef float(__thiscall* get_blend_fn)(void*, float*);
+		if (!blend) return;
+		typedef void(__thiscall* get_blend_fn)(void*, float*);
 		vfunc< get_blend_fn >(this, 7)(this, blend);
 	}
 };
@@ -788,10 +771,12 @@ class itracefilter;
 class ienginetrace
 {
 public:
-	int get_point_contents(const Vector& vecAbsPosition, void** ppEntity)
+	// Verified IVEngineTrace vtable idx0: GetPointContents(vecAbsPosition, contentsMask, ppEntity)
+	int get_point_contents(const Vector& vecAbsPosition, int contentsMask = 0xFFFFFFFF, void** ppEntity = nullptr)
 	{
-		typedef int(__thiscall* get_point_contents_fn)(void*, const Vector&, void**);
-		return vfunc< get_point_contents_fn >(this, 0)(this, vecAbsPosition, ppEntity);
+		if (!this) return 0;
+		typedef int(__thiscall* get_point_contents_fn)(void*, const Vector&, int, void**);
+		return vfunc< get_point_contents_fn >(this, 0)(this, vecAbsPosition, contentsMask, ppEntity);
 	}
 
 	void trace_ray(const ray_t& ray, unsigned int mask, itracefilter* tracefilter, trace_t* trace)
@@ -812,6 +797,15 @@ public:
 	{
 		typedef void(__thiscall* emit_sound_fn)(void*, irecipientfilter&, int, int, const char*, float, float, int, int, int, const Vector*, const Vector*, void*, bool, float, int);
 		vfunc< emit_sound_fn >(this, 4)(this, filter, iEntIndex, iChannel, pSample, flVolume, flAttenuation, iFlags, iPitch, iSpecialDSP, pOrigin, pDirection, pUtlVecOrigins, bUpdatePositions, soundtime, speakerentity);
+	}
+
+	// Overload 2: iSoundlevel thay cho flAttenuation
+	void emit_sound_level(irecipientfilter& filter, int iEntIndex, int iChannel, const char* pSample,
+		float flVolume, int iSoundlevel, int iFlags = 0, int iPitch = 100, int iSpecialDSP = 0,
+		const Vector* pOrigin = NULL, const Vector* pDirection = NULL, void* pUtlVecOrigins = NULL, bool bUpdatePositions = true, float soundtime = 0.0f, int speakerentity = -1)
+	{
+		typedef void(__thiscall* emit_sound_level_fn)(void*, irecipientfilter&, int, int, const char*, float, int, int, int, int, const Vector*, const Vector*, void*, bool, float, int);
+		vfunc< emit_sound_level_fn >(this, 5)(this, filter, iEntIndex, iChannel, pSample, flVolume, iSoundlevel, iFlags, iPitch, iSpecialDSP, pOrigin, pDirection, pUtlVecOrigins, bUpdatePositions, soundtime, speakerentity);
 	}
 };
 
@@ -865,52 +859,38 @@ public:
 class icvar
 {
 public:
-	// Allocate a unique DLL identifier
-	virtual int AllocateDLLIdentifier() = 0;
+	// ===== VTable layout đã verify từ vstdlib.dll (CCvar, RVA 0x1E520) =====
+	// IAppSystem (IAppSystem base) chiếm 5 slot đầu (0..4)
+	virtual bool			Connect(void* factory, const char* pInterfaceName, void* sys) = 0; // 0
+	virtual void			Disconnect() = 0; // 1
+	virtual void*			QueryInterface(const char* pInterfaceName) = 0; // 2
+	virtual bool			Init() = 0; // 3
+	virtual void			Shutdown() = 0; // 4
 
-	// Register, unregister commands
-	virtual void			RegisterConCommand(sample_class* pCommandBase) = 0;
-	virtual void			UnregisterConCommand(sample_class* pCommandBase) = 0;
-	virtual void			UnregisterConCommands(int id) = 0;
-
-	// If there is a +<varname> <value> on the command line, this returns the value.
-	// Otherwise, it returns NULL.
-	virtual const char* GetCommandLineValue(const char* pVariableName) = 0;
-
-	// Try to find the cvar pointer by name
-	virtual sample_class* FindCommandBase(const char* name) = 0;
-	virtual const sample_class* FindCommandBase(const char* name) const = 0;
-	virtual void idk1() = 0;
-	virtual void idk2() = 0;
-	virtual void idk3() = 0;
-	virtual convar* find_var(const char* var_name) = 0;
-	virtual const convar* FindVar(const char* var_name) const = 0;
-	virtual sample_class* FindCommand(const char* name) = 0;
-	virtual const sample_class* FindCommand(const char* name) const = 0;
-
-	// Get first ConCommandBase to allow iteration
-	virtual sample_class* GetCommands(void) = 0;
-	virtual const sample_class* GetCommands(void) const = 0;
-
-	// Install a global change callback (to be called when any convar changes) 
-	virtual void			InstallGlobalChangeCallback(FnChangeCallback_t callback) = 0;
-	virtual void			RemoveGlobalChangeCallback(FnChangeCallback_t callback) = 0;
-	virtual void			CallGlobalChangeCallbacks(convar* var, const char* pOldString, float flOldValue) = 0;
-
-	// Install a console printer
-	virtual void			InstallConsoleDisplayFunc(sample_class* pDisplayFunc) = 0;
-	virtual void			RemoveConsoleDisplayFunc(sample_class* pDisplayFunc) = 0;
-	virtual void			ConsoleColorPrintf(const color& clr, const char* pFormat, ...) const = 0;
-	virtual void			ConsolePrintf(const char* pFormat, ...) const = 0;
-	virtual void			ConsoleDPrintf(const char* pFormat, ...) const = 0;
-
-	// Reverts cvars which contain a specific flag
-	virtual void			RevertFlaggedConVars(int nFlag) = 0;
-
-	// Method allowing the engine ICvarQuery interface to take over
-	// A little hacky, owing to the fact the engine is loaded
-	// well after ICVar, so we can't use the standard connect pattern
-	virtual void			InstallCVarQuery(sample_class* pQuery) = 0;
+	// ICvar
+	virtual int				AllocateDLLIdentifier() = 0; // 5
+	virtual void			RegisterConCommand(sample_class* pCommandBase) = 0; // 6
+	virtual void			UnregisterConCommand(sample_class* pCommandBase) = 0; // 7
+	virtual void			UnregisterConCommands(int id) = 0; // 8
+	virtual const char*		GetCommandLineValue(const char* pVariableName) = 0; // 9
+	virtual sample_class*	FindCommandBase(const char* name) = 0; // 10
+	virtual const sample_class* FindCommandBase(const char* name) const = 0; // 11
+	virtual convar*			find_var(const char* var_name) = 0; // 12 = FindVar (chỉ ConVar)
+	virtual const convar*	FindVar(const char* var_name) const = 0; // 13
+	virtual sample_class*	FindCommand(const char* name) = 0; // 14 (chỉ ConCommand)
+	virtual const sample_class* FindCommand(const char* name) const = 0; // 15
+	virtual sample_class*	GetCommands(void) = 0; // 16
+	virtual const sample_class* GetCommands(void) const = 0; // 17
+	virtual void			InstallGlobalChangeCallback(FnChangeCallback_t callback) = 0; // 18
+	virtual void			RemoveGlobalChangeCallback(FnChangeCallback_t callback) = 0; // 19
+	virtual void			CallGlobalChangeCallbacks(convar* var, const char* pOldString, float flOldValue) = 0; // 20
+	virtual void			InstallConsoleDisplayFunc(sample_class* pDisplayFunc) = 0; // 21
+	virtual void			RemoveConsoleDisplayFunc(sample_class* pDisplayFunc) = 0; // 22
+	virtual void			ConsoleColorPrintf(const color& clr, const char* pFormat, ...) const = 0; // 23
+	virtual void			ConsolePrintf(const char* pFormat, ...) const = 0; // 24
+	virtual void			ConsoleDPrintf(const char* pFormat, ...) const = 0; // 25
+	virtual void			RevertFlaggedConVars(int nFlag) = 0; // 26
+	virtual void			InstallCVarQuery(sample_class* pQuery) = 0; // 27
 };
 
 class CNetChan;

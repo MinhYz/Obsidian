@@ -4,7 +4,7 @@
 #include "color.h"
 //#define DEBUG_LOG
 
-ofstream myfile;
+inline std::ofstream myfile;
 
 // TODO: ñäåëàòü ýòî äåðüìî þçàáåëüíûì
 namespace console
@@ -15,7 +15,7 @@ namespace console
 		window,
 		con_menu
 	};
-	int type = window;
+	inline int type = window;
 
 	// öâåòà // TODO: äîáàâèòü àäàïòàöèþ öâåòîâ ïîä ingame êîíñîëü
 	#define darkgreen 2
@@ -37,13 +37,13 @@ namespace console
 		color ccolor;
 	};
 
-	string cur_text = str("no text");
-	color cur_color;
-	deque<console_line> lines;
+	inline string cur_text = str("no text");
+	inline color cur_color;
+	inline deque<console_line> lines;
 
-	handle hconsole, herror;
+	inline handle hconsole = nullptr, herror = nullptr;
 
-	void set_color(int color = -1)
+	inline void set_color(int color = -1)
 	{
 		if (color == -1)
 		{
@@ -55,35 +55,33 @@ namespace console
 		}
 	}
 
-	void write(string text, int color = -1)
+	inline void write(string text, int color = -1)
 	{
 		set_color(color);
 		cout << text << endl;
 		myfile << text << endl;
 	}
 
-	void write_hex(string text, DWORD val, int color = -1)
+	inline void write_hex(string text, DWORD val, int color = -1)
 	{
 		set_color(color);
-		cout << text << " : " << "0x" << val << endl;
-		myfile << text << " : " << "0x" << val << endl;
-		cout << dec;
-		myfile << dec;
+		cout << text << " : " << "0x" << std::hex << val << std::dec << endl;
+		myfile << text << " : " << "0x" << std::hex << val << std::dec << endl;
 	}
 
-	void add_line()
+	inline void add_line()
 	{
 		lines.push_back(console_line(cur_text, cur_color));
 	}
 
-	void write(string text, color ccolor, int ctype = con_menu)
+	inline void write(string text, color ccolor, int ctype = con_menu)
 	{
 		cur_text = text;
 		cur_color = ccolor;
 		add_line();
 	}
 
-	void create(string name)
+	inline void create(string name)
 	{
 		if (type == window)
 		{
@@ -105,11 +103,13 @@ namespace console
 		}
 	}
 
-	void remove()
+	inline void remove()
 	{
 		if (hconsole == NULL || herror == NULL) return;
 
 		console::write("removing console");
 		FreeConsole();
+		hconsole = nullptr;
+		herror = nullptr;
 	}
 }

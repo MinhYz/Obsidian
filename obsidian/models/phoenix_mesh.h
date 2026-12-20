@@ -6,7 +6,7 @@ struct PhoenixVertex { float x, y, z; uint8_t r, g, b; };
 constexpr int PHOENIX_VERTEX_COUNT = 3265;
 constexpr int PHOENIX_INDEX_COUNT = 15045;
 
-static const PhoenixVertex g_phoenix_vertices[] = {
+inline const PhoenixVertex g_phoenix_vertices[] = {
     {-10.0870f, -2.8410f, 30.0653f, 11, 8, 8},
     {-7.7940f, -3.3776f, 30.0653f, 51, 44, 32},
     {-9.8753f, -3.7953f, 30.0653f, 32, 29, 27},
@@ -3274,7 +3274,7 @@ static const PhoenixVertex g_phoenix_vertices[] = {
     {27.3863f, 1.5065f, 36.0635f, 19, 19, 8},
 };
 
-static const uint16_t g_phoenix_indices[] = {
+inline const uint16_t g_phoenix_indices[] = {
     0, 1, 2, 0, 3, 1, 4, 5, 6, 7, 8, 9,
     10, 9, 8, 10, 8, 11, 10, 11, 12, 12, 11, 13,
     12, 13, 14, 14, 13, 15, 16, 14, 15, 17, 16, 15,

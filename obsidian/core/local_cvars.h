@@ -39,6 +39,10 @@ public:
 	ccvar()
 	{
 		this->valid = false;
+		this->value = 0.f;
+		this->min = 0.f;
+		this->max = 0.f;
+		this->type = -1;
 	}
 
 	ccvar(const char* name, const char* comment, float def_value, float min = 0, float max = 100, int type = -1)
@@ -84,6 +88,7 @@ public:
 
 	void setup()
 	{
+		all_cvars.clear();
 		//all_cvars.push_back({ "fov", "main field of view", 90.f, 0.f, 179.f, cvar_float });
 		all_cvars.push_back({ "vm_fov", "viewmodel fov", 90.f, 0.f, 179.f, cvar_float });
 		all_cvars.push_back({ "kb_range", "knifebot distance to work", 55.f, 32.f, 68.f, cvar_float }); // 48
@@ -105,10 +110,10 @@ public:
 	{
 		if (all_cvars.empty()) return -1;
 
-		for (int id = 0; id < cvar_max; id++)
+		for (int id = 0; id < (int)all_cvars.size(); id++)
 		{
 			//if (strstr(all_cvars.at(id).name.c_str(), name.c_str()) || strstr(name.c_str(), all_cvars.at(id).name.c_str()))
-			if (name == all_cvars.at(id).name)
+			if (name == all_cvars[id].name)
 				return id;
 		}
 
@@ -118,4 +123,15 @@ public:
 
 inline ccvars cvars;
 
-#define cvar(x) cvars.all_cvars.at(x)
+inline ccvar& get_cvar(int id)
+{
+	if (cvars.all_cvars.empty()) cvars.setup();
+	if (id < 0 || id >= (int)cvars.all_cvars.size())
+	{
+		static ccvar dummy;
+		return dummy;
+	}
+	return cvars.all_cvars[(size_t)id];
+}
+
+#define cvar(x) get_cvar(x)

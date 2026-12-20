@@ -198,7 +198,7 @@ enum class_ids
 	NextBotCombatCharacter = 190,
 	CFootstepControl = 51,
 	CCSGameRulesProxy = 26,
-	CWeaponCubemap = 0,
+	CWeaponCubemap = 167,
 	CWeaponCycler = 166,
 	CTEPlantBomb = 143,
 	CTEFireBullets = 131,
@@ -230,10 +230,10 @@ enum class_ids
 	CVoteController = 159,
 	CVGuiScreen = 158,
 	CPropJeep = 89,
-	CPropVehicleChoreoGeneric = 0,
+	CPropVehicleChoreoGeneric = 168,
 	CTest_ProxyToggle_Networkable = 155,
 	CTesla = 150,
-	CTeamTrainWatcher = 0,
+	CTeamTrainWatcher = 169,
 	CBaseTeamObjectiveResource = 16,
 	CTeam = 106,
 	CSun = 105,
@@ -295,7 +295,7 @@ enum class_ids
 	CBoneFollower = 20,
 	CBaseAnimating = 2,
 	CInfoLightingRelative = 68,
-	CAI_BaseNPC = 0,
+	CAI_BaseNPC = 170,
 	CBeam = 19,
 	CBaseViewModel = 18,
 	CBaseProjectile = 14,
@@ -360,18 +360,18 @@ enum font_flags
 #define fw_ultrabold        fw_extrabold
 #define fw_black            fw_heavy
 
-const char* weapon_names[weapon_max] =
+inline const char* weapon_names[weapon_max] =
 {
 	"none",
 	"p228",
 	"glock",
 	"scout",
 	"he_grenade",
-	"xm014",
+	"xm1014",
 	"c4",
 	"mac10",
 	"aug",
-	"smoke_grende",
+	"smoke_grenade",
 	"elites",
 	"fiveseven",
 	"ump",
@@ -864,76 +864,49 @@ public:
 
 typedef void (*FnChangeCallback_t)(iconvar* var, const char* pOldValue, float flOldValue);
 
-class convar : public iconvar
+// ConCommandBase layout theo Source Engine x86 (SteamPipe / v92)
+// 0x00 vtable | 0x04 m_pNext | 0x08 m_bRegistered | 0x0C m_pszName
+// 0x10 m_pszHelpString | 0x14 m_nFlags | size = 0x18
+class concommandbase
 {
 public:
-	virtual						~convar(void);
+	virtual						~concommandbase(void) {}
+	virtual bool				IsCommand(void) const = 0;
+	virtual bool				IsRegistered(void) const = 0;
+	virtual const char*			GetName(void) const = 0;
+	virtual const char*			GetHelpText(void) const = 0;
+	virtual bool				IsFlagSet(int flag) const = 0;
+	virtual void				AddFlags(int flags) = 0;
+	virtual const char*			GetDefault(void) const = 0;
 
-	virtual bool				IsFlagSet(int flag) const;
-	virtual const char* GetHelpText(void) const;
-	virtual bool				IsRegistered(void) const;
-	virtual const char* GetName(void) const;
-	virtual void				AddFlags(int flags);
-	virtual	bool				IsCommand(void) const;
+	concommandbase*				m_pNext;
+	bool						m_bRegistered;
+	const char*					m_pszName;
+	const char*					m_pszHelpString;
+	int							m_nFlags;
+};
 
-	// Any function that allocates/frees memory needs to be virtual or else you'll have crashes
-	//  from alloc/free across dll/exe boundaries.
-
-	// These just call into the IConCommandBaseAccessor to check flags and set the var (which ends up calling InternalSetValue).
-	virtual void				SetValue(const char* value);
-	virtual void				SetValue(float value);
-	virtual void				SetValue(int value);
-
+// ConVar layout: ConCommandBase (0x00..0x17) + IConVar vptr (0x18) + members
+// m_pParent 0x1C | m_pszDefaultValue 0x20 | m_pszString 0x24 | m_StringLength 0x28
+// m_fValue 0x2C | m_nValue 0x30 | m_bHasMin 0x34 | m_fMinVal 0x38 | m_bHasMax 0x3C | m_fMaxVal 0x40
+class convar : public concommandbase, public iconvar
+{
+public:
 	void set_value(const char* value) { SetValue(value); }
 	void set_value(float value) { SetValue(value); }
 	void set_value(int value) { SetValue(value); }
 
-	const char* GetDefault(void) const;
-
-private:
-	// Called by CCvar when the value of a var is changing.
-	virtual void				InternalSetValue(const char* value);
-	// For CVARs marked FCVAR_NEVER_AS_STRING
-	virtual void				InternalSetFloatValue(float fNewValue);
-	virtual void				InternalSetIntValue(int nValue);
-
-	virtual bool				ClampValue(float& value);
-	virtual void				ChangeStringValue(const char* tempVal, float flOldValue);
-
-	virtual void				Create(const char* pName, const char* pDefaultValue, int flags = 0,
-		const char* pHelpString = 0, bool bMin = false, float fMin = 0.0,
-		bool bMax = false, float fMax = false, FnChangeCallback_t callback = 0);
-
-	// Used internally by OneTimeInit to initialize.
-	virtual void				Init();
-
-public:
-
-	// This either points to "this" or it points to the original declaration of a ConVar.
-	// This allows ConVars to exist in separate modules, and they all use the first one to be declared.
-	// m_pParent->m_pParent must equal m_pParent (ie: m_pParent must be the root, or original, ConVar).
 	convar* m_pParent;
-
-	// Static data
 	const char* m_pszDefaultValue;
-
-	// Value
-	// Dynamically allocated
 	char* m_pszString;
-	int							m_StringLength;
-
-	// Values
-	float						m_fValue;
-	int							m_nValue;
-
-	// Min/Max values
-	bool						m_bHasMin;
-	float						m_fMinVal;
-	bool						m_bHasMax;
-	float						m_fMaxVal;
-
-	// Call this function when ConVar changes
-	FnChangeCallback_t			m_fnChangeCallback;
+	int m_StringLength;
+	float m_fValue;
+	int m_nValue;
+	bool m_bHasMin;
+	float m_fMinVal;
+	bool m_bHasMax;
+	float m_fMaxVal;
+	FnChangeCallback_t m_fnChangeCallback;
 };
 
 enum OverrideType_t
@@ -1016,7 +989,7 @@ enum mat_var_flags
 typedef float matrix3x4[3][4];
 typedef float matrix4x4[4][4];
 
-typedef fileweaponinfo_t& (__thiscall* get_data_fn)();
+typedef fileweaponinfo_t* (__thiscall* get_data_fn)(void*);
 /*typedef void(__thiscall* get_bullet_type_fn)(centity*, int, float*, float*);
 
 #define	CONTENTS_SOLID			0x1

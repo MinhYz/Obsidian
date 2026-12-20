@@ -22,11 +22,11 @@ struct color
 		return color(r - val, g - val, b - val, a);
 	}
 
-	color operator+=(int val)
+	color& operator+=(int val)
 	{
-		this->r = min(255, r + val);
-		this->g = min(255, g + val);
-		this->b = min(255, b + val);
+		this->r = max(0, min(255, r + val));
+		this->g = max(0, min(255, g + val));
+		this->b = max(0, min(255, b + val));
 		return *this;
 	}
 
@@ -79,6 +79,11 @@ struct color
 
 	static color from_hsv(float h, float s, float v, int alpha = 255)
 	{
+		if (!std::isfinite(h)) h = 0.0f;
+		h = fmodf(h, 1.0f);
+		if (h < 0.0f) h += 1.0f;
+		s = max(0.0f, min(1.0f, s));
+		v = max(0.0f, min(1.0f, v));
 		float c = v * s;
 		float x = c * (1.0f - fabsf(fmodf(h * 6.0f, 2.0f) - 1.0f));
 		float m = v - c;

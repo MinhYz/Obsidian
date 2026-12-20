@@ -146,39 +146,54 @@ static void AutoInstallCustomModels()
 			break;
 		}
 	}
+
+	// Đăng ký toàn bộ font .ttf với GDI (FR_PRIVATE) để D3DX / ISurface thấy font ngay khi inject
+	const char* font_files[] = {
+		"cstrike\\fonts\\GothamPro.ttf", "cstrike\\fonts\\GothamPro-Medium.ttf",
+		"cstrike\\fonts\\GothamPro-Black.ttf", "cstrike\\fonts\\FontAwesome.ttf",
+		"cstrike\\fonts\\Museo500.ttf", "cstrike\\fonts\\Museo900.ttf", "cstrike\\fonts\\AstriumTabs.ttf",
+		"scripts\\fonts\\GothamPro.ttf", "scripts\\fonts\\GothamPro-Medium.ttf",
+		"scripts\\fonts\\GothamPro-Black.ttf", "scripts\\fonts\\FontAwesome.ttf",
+		"scripts\\fonts\\Museo500.ttf", "scripts\\fonts\\Museo900.ttf", "scripts\\fonts\\AstriumTabs.ttf"
+	};
+	for (const char* ff : font_files)
+	{
+		if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES)
+			AddFontResourceExA(ff, FR_PRIVATE, 0);
+	}
 }
 
 // 2. DLL Core: Vectored Exception Handler (VEH) & Minidump Generator
-LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
+// Dump được ghi ở thread phụ để không gọi ofstream / MiniDumpWriteDump trực tiếp trên thread đang lỗi
+static volatile LONG g_Dumping = 0;
+static HANDLE g_DumpDoneEvent = nullptr;
+static DWORD g_CrashCode = 0;
+static PVOID g_CrashAddr = nullptr;
+static PEXCEPTION_POINTERS g_CrashPointers = nullptr;
+static DWORD g_CrashThreadId = 0;
+
+static DWORD WINAPI DumpWorkerThread(LPVOID)
 {
-	DWORD code = pExceptionInfo->ExceptionRecord->ExceptionCode;
-	PVOID addr = pExceptionInfo->ExceptionRecord->ExceptionAddress;
-
-	// Only dump fatal exceptions; ignore first-chance C++ / RPC / debug exceptions
-	if (code != EXCEPTION_ACCESS_VIOLATION &&
-		code != EXCEPTION_ILLEGAL_INSTRUCTION &&
-		code != EXCEPTION_STACK_OVERFLOW &&
-		code != EXCEPTION_INT_DIVIDE_BY_ZERO)
-		return EXCEPTION_CONTINUE_SEARCH;
-
 	char crashBuf[512];
-	sprintf_s(crashBuf, sizeof(crashBuf), "\n=============================================================\n[CRASH DETECTED] Exception Code: 0x%08X | Faulting Address: 0x%p\n=============================================================", code, addr);
+	_snprintf_s(crashBuf, sizeof(crashBuf), _TRUNCATE,
+		"\n=============================================================\n[CRASH DETECTED] Exception Code: 0x%08X | Faulting Address: 0x%p\n=============================================================",
+		g_CrashCode, g_CrashAddr);
 	LogTrace(crashBuf);
 
-	// Generate MiniDump file (crash_dump.dmp) for Visual Studio debugging
 	HANDLE hDumpFile = CreateFileA("crash_dump.dmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hDumpFile != INVALID_HANDLE_VALUE)
 	{
-		MINIDUMP_EXCEPTION_INFORMATION mei;
-		mei.ThreadId = GetCurrentThreadId();
-		mei.ExceptionPointers = pExceptionInfo;
-		mei.ClientPointers = TRUE;
+		// ThreadId = thread đang lỗi, ClientPointers = FALSE (in-process dump theo chuẩn MSDN)
+		MINIDUMP_EXCEPTION_INFORMATION mei = {};
+		mei.ThreadId = g_CrashThreadId; // thread đang lỗi (không phải worker thread)
+		mei.ExceptionPointers = g_CrashPointers;
+		mei.ClientPointers = FALSE;
 
 		BOOL dumpSuccess = MiniDumpWriteDump(
 			GetCurrentProcess(),
 			GetCurrentProcessId(),
 			hDumpFile,
-			(MINIDUMP_TYPE)0, // MiniDumpWithNormal
+			(MINIDUMP_TYPE)(MiniDumpNormal | MiniDumpWithIndirectlyReferencedMemory),
 			&mei,
 			NULL,
 			NULL
@@ -192,6 +207,46 @@ LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
 		CloseHandle(hDumpFile);
 	}
 
+	if (g_DumpDoneEvent)
+		SetEvent(g_DumpDoneEvent);
+	return 0;
+}
+
+LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
+{
+	if (!pExceptionInfo || !pExceptionInfo->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
+	DWORD code = pExceptionInfo->ExceptionRecord->ExceptionCode;
+	PVOID addr = pExceptionInfo->ExceptionRecord->ExceptionAddress;
+
+	// Chỉ dump các exception chí mạng; bỏ qua first-chance C++ / RPC / debug / guard-page
+	if (code != EXCEPTION_ACCESS_VIOLATION &&
+		code != EXCEPTION_ILLEGAL_INSTRUCTION &&
+		code != EXCEPTION_STACK_OVERFLOW &&
+		code != EXCEPTION_INT_DIVIDE_BY_ZERO)
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	// Chống tái nhập (exception trong lúc đang dump)
+	if (InterlockedCompareExchange(&g_Dumping, 1, 0) != 0)
+		return EXCEPTION_CONTINUE_SEARCH;
+
+	g_CrashCode = code;
+	g_CrashAddr = addr;
+	g_CrashPointers = pExceptionInfo;
+	g_CrashThreadId = GetCurrentThreadId();
+	g_DumpDoneEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+
+	HANDLE hThread = CreateThread(NULL, 0, DumpWorkerThread, NULL, 0, NULL);
+	if (hThread)
+	{
+		WaitForSingleObject(hThread, 5000);
+		CloseHandle(hThread);
+	}
+	if (g_DumpDoneEvent)
+	{
+		CloseHandle(g_DumpDoneEvent);
+		g_DumpDoneEvent = nullptr;
+	}
+	InterlockedExchange(&g_Dumping, 0);
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -248,6 +303,7 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 	{
 		LogTrace("[-] ERROR: Timed out waiting for game modules to load (30s). Cancelling injection.");
 		if (g_DebugLog.is_open()) g_DebugLog.close();
+		FreeConsole();
 		FreeLibraryAndExitThread(global::dll, 0);
 		return 0;
 	}
@@ -255,8 +311,33 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 	LogTrace("[+] All required game modules present. Waiting 1000ms for VTables to settle...");
 	Sleep(1000);
 
-	while (!(global::window = FindWindowA("Valve001", NULL)))
-		Sleep(200);
+	// Tìm đúng cửa sổ Valve001 của PID hiện tại (không bám cửa sổ game khác), có timeout
+	{
+		DWORD winWaitStart = GetTickCount();
+		HWND found = NULL;
+		while (GetTickCount() - winWaitStart < 30000)
+		{
+			HWND h = FindWindowA("Valve001", NULL);
+			while (h)
+			{
+				DWORD wpid = 0;
+				GetWindowThreadProcessId(h, &wpid);
+				if (wpid == GetCurrentProcessId()) { found = h; break; }
+				h = FindWindowExA(NULL, h, "Valve001", NULL);
+			}
+			if (found) break;
+			Sleep(200);
+		}
+		global::window = found;
+		if (!global::window)
+		{
+			LogTrace("[-] ERROR: Timed out waiting for game window (Valve001) of current process (30s).");
+			if (g_DebugLog.is_open()) g_DebugLog.close();
+			FreeConsole();
+			FreeLibraryAndExitThread(global::dll, 0);
+			return 0;
+		}
+	}
 
 	LogTrace("[+] Found game window (Valve001): 0x" + std::to_string((DWORD_PTR)global::window));
 
@@ -306,11 +387,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 		DisableThreadLibraryCalls(hModule);
 		global::dll = hModule;
 
-		// 2. Register Vectored Exception Handler on line 1 of DllMain
-		g_VehHandle = AddVectoredExceptionHandler(1, SafeCrashHandler);
+		// 2. Register Vectored Exception Handler (first = 0: gọi SAU các VEH khác, hạn chế dump giả)
+		g_VehHandle = AddVectoredExceptionHandler(0, SafeCrashHandler);
 
 		// 4. Spawn background thread safely detached from DllMain Loader Lock
-		CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)MainInitThread, NULL, 0, NULL);
+		HANDLE hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)MainInitThread, NULL, 0, NULL);
+		if (hThread) CloseHandle(hThread);
 
 		return TRUE;
 	}
@@ -321,6 +403,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 			RemoveVectoredExceptionHandler(g_VehHandle);
 			g_VehHandle = nullptr;
 		}
+		if (g_DebugLog.is_open())
+			g_DebugLog.close();
 		return TRUE;
 	}
 	return TRUE;

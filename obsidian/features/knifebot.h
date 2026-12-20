@@ -48,11 +48,9 @@ namespace legit
 			if (!weapon || weapon->get_weaponid() != weapon_knife)
 				return;
 
-			if (weapon->next_primary_attack() > global::curtime && weapon->next_secondary_attack() > global::curtime)
-				return;
-
 			if (!_ent_list) return;
 			cvector local_eye = global::local->get_eye_pos();
+			cvector local_origin = global::local->get_abs_origin();
 			int max_clients = _engine ? _engine->get_max_clients() : 0;
 
 			for (int id = 1; id <= max_clients; id++)
@@ -62,35 +60,49 @@ namespace legit
 				if (!entity || IsBadReadPtr(entity, sizeof(centity)) || !entity->valid() || entity->is_dormant()) continue;
 				if (!sets->legit.friends && entity->get_team() == global::local->get_team()) continue;
 
-				cvector origin = entity->get_abs_origin();
-				cvector body = origin + cvector(0.0f, 0.0f, 35.0f);
-				cvector head = origin + cvector(0.0f, 0.0f, 60.0f);
-
-				float dist_body = (body - local_eye).Length();
-				float dist_origin = (origin - local_eye).Length();
-				float dist_head = (head - local_eye).Length();
-
-				float min_dist = min(dist_body, min(dist_origin, dist_head));
-
-				// CS:S knife attack range is up to 75 units for slash, 65 units for backstab/stab
-				if (min_dist <= 75.0f && is_visible(entity, body))
+				// Tâm ngực/bụng thật từ hitbox matrix thay vì origin + 35 cứng (lệch khi ngồi)
+				matrix3x4_t matrix[128];
+				cvector body = entity->get_abs_origin() + cvector(0.0f, 0.0f, 40.0f);
+				if (entity->get_hitbox_matrix(matrix, global::curtime))
 				{
-					qangle aim_angle = calc_angle(local_eye, body);
-					normalize_angle(aim_angle);
+					cvector chest = entity->get_hitbox(hitbox_chest, matrix);
+					cvector stomach = entity->get_hitbox(hitbox_stomach, matrix);
+					if (!chest.IsZero() && !stomach.IsZero()) body = (chest + stomach) * 0.5f;
+					else if (!chest.IsZero()) body = chest;
+					else if (!stomach.IsZero()) body = stomach;
+				}
 
-					int attack_button = get_attack(entity);
-					if (attack_button == IN_ATTACK2 && weapon->next_secondary_attack() <= global::curtime && min_dist <= 65.0f)
-					{
-						global::cmd->viewangles = aim_angle;
-						global::cmd->buttons |= IN_ATTACK2;
-						break;
-					}
-					else if (weapon->next_primary_attack() <= global::curtime)
-					{
-						global::cmd->viewangles = aim_angle;
-						global::cmd->buttons |= IN_ATTACK;
-						break;
-					}
+				float dist = (body - local_eye).Length();
+				if (dist > 48.0f || !is_visible(entity, body)) continue;
+
+				// Backstab: local ở sau lưng địch (dot hướng nhìn địch với hướng từ địch tới local < -0.5)
+				Vector enemy_fwd, tmp_ang = entity->get_angles();
+				anglevectors(tmp_ang, &enemy_fwd);
+				Vector to_local = local_origin - entity->get_origin();
+				to_local.z = 0.0f;
+				VectorNormalize(to_local);
+				enemy_fwd.z = 0.0f;
+				VectorNormalize(enemy_fwd);
+				bool backstab = enemy_fwd.Dot(to_local) < -0.5f;
+
+				qangle aim_angle = calc_angle(local_eye, body);
+				normalize_angle(aim_angle);
+
+				// CS:S: stab (IN_ATTACK2) tầm 32u, slash (IN_ATTACK) tầm 48u
+				bool can_stab = weapon->next_secondary_attack() <= global::curtime && dist <= 32.0f;
+				bool can_slash = weapon->next_primary_attack() <= global::curtime && dist <= 48.0f;
+
+				if (can_stab && (backstab || get_attack(entity) == IN_ATTACK2))
+				{
+					global::cmd->viewangles = aim_angle;
+					global::cmd->buttons |= IN_ATTACK2;
+					break;
+				}
+				else if (can_slash)
+				{
+					global::cmd->viewangles = aim_angle;
+					global::cmd->buttons |= IN_ATTACK;
+					break;
 				}
 			}
 		}

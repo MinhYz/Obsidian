@@ -29,7 +29,7 @@ namespace hooks
 	wndproc o_wndproc;
 	LRESULT __stdcall wndproc_hook(hwnd wnd, uint msg, wparam w_param, lparam l_param)
 	{
-		global::realtime = (float)GetTickCount64() / 1000.f;
+		// global::realtime được cập nhật mỗi frame trong endscene_hook / create_move_hook
 
 		// Toggle Menu Hotkey (Default INSERT or selected key)
 		if (msg == WM_KEYDOWN && !(l_param & 0x40000000))
@@ -39,23 +39,32 @@ namespace hooks
 				if (w_param != VK_ESCAPE)
 				{
 					sets->menu.menu_key = (int)w_param;
+					Menu::menu_toggle_vk = (int)w_param;
 				}
 				Menu::is_binding_key = false;
 			}
-			else if (w_param == static_cast<WPARAM>(sets->menu.menu_key))
+			else if (w_param == static_cast<WPARAM>(sets->menu.menu_key) || w_param == VK_INSERT)
 			{
 				Menu::show_menu = !Menu::show_menu;
 				sets->menu.opened = Menu::show_menu;
 			}
 		}
 
-		// Track input states for cheat logic
+		// Track input states for cheat logic (có kiểm tra biên 0..0xFE)
 		switch (msg)
 		{
+		case WM_KILLFOCUS:
+			// Alt-tab khi đang giữ phím -> tránh kẹt phím
+			for (int i = 0; i <= 0xFE; i++)
+			{
+				global::key[i] = false;
+				global::key_timer[i] = 0.f;
+			}
+			break;
 		case WM_LBUTTONDOWN:
 			global::key[VK_LBUTTON] = true;
 			if (global::key_timer[VK_LBUTTON] == 0.f)
-				global::key_timer[VK_LBUTTON] = global::realtime;
+				global::key_timer[VK_LBUTTON] = (float)global::realtime;
 			break;
 		case WM_LBUTTONUP:
 			global::key[VK_LBUTTON] = false;
@@ -74,16 +83,18 @@ namespace hooks
 			global::key[VK_MBUTTON] = false;
 			break;
 		case WM_XBUTTONDOWN:
-			global::key[VK_XBUTTON1 + (GET_XBUTTON_WPARAM(w_param) - 1)] = true;
-			break;
 		case WM_XBUTTONUP:
-			global::key[VK_XBUTTON1 + (GET_XBUTTON_WPARAM(w_param) - 1)] = false;
+		{
+			WORD xb = GET_XBUTTON_WPARAM(w_param);
+			int vk = (xb == XBUTTON2) ? VK_XBUTTON2 : VK_XBUTTON1;
+			global::key[vk] = (msg == WM_XBUTTONDOWN);
 			break;
+		}
 		case WM_KEYDOWN:
-			global::key[w_param] = true;
+			if (w_param <= 0xFE) global::key[w_param] = true;
 			break;
 		case WM_KEYUP:
-			global::key[w_param] = false;
+			if (w_param <= 0xFE) global::key[w_param] = false;
 			break;
 		case WM_MOUSEMOVE:
 			global::mouse.x = (signed short)(l_param);
@@ -106,15 +117,73 @@ namespace hooks
 	}
 
 	bool key[0xFE + 1];
+	bool surf_fonts_ready = false;
+	bool fonts_registered = false;
 	memory::vthook* d3d9;
 	using endscene_fn = long(__stdcall*)(IDirect3DDevice9* device);
 	endscene_fn o_endscene;
 	long __stdcall endscene_hook(IDirect3DDevice9* device)
 	{
-		static bool once = true, fonts = false;
+		static bool once = true;
 
 		if (!o_endscene || !device)
 			return 0;
+
+		// Reentrancy guard
+		static bool in_endscene = false;
+		if (in_endscene)
+			return o_endscene(device);
+		in_endscene = true;
+
+		// #40: đăng ký font GDI (FR_PRIVATE) để D3DX/ISurface nhận đúng font .ttf
+		if (!fonts_registered)
+		{
+			fonts_registered = true;
+			const char* font_files[] = {
+				"cstrike\\fonts\\GothamPro.ttf", "cstrike\\fonts\\GothamPro-Medium.ttf",
+				"cstrike\\fonts\\GothamPro-Black.ttf", "cstrike\\fonts\\FontAwesome.ttf",
+				"cstrike\\fonts\\Museo500.ttf", "cstrike\\fonts\\Museo900.ttf",
+				"cstrike\\fonts\\AstriumTabs.ttf",
+				"scripts\\fonts\\GothamPro.ttf", "scripts\\fonts\\GothamPro-Medium.ttf",
+				"scripts\\fonts\\GothamPro-Black.ttf", "scripts\\fonts\\FontAwesome.ttf",
+				"scripts\\fonts\\Museo500.ttf", "scripts\\fonts\\Museo900.ttf",
+				"scripts\\fonts\\AstriumTabs.ttf"
+			};
+			for (const char* ff : font_files)
+			{
+				if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES)
+					AddFontResourceExA(ff, FR_PRIVATE, 0);
+			}
+		}
+
+		// #21: realtime cập nhật mỗi frame kể cả khi không di chuột / dùng raw input
+		global::realtime = (float)GetTickCount64() / 1000.f;
+
+		// #41: lấy screen size từ engine (tránh viewport render-target phụ 256x256)
+		if (_engine)
+		{
+			int ew = 0, eh = 0;
+			_engine->get_screen_size(ew, eh);
+			if (ew > 0 && eh > 0)
+			{
+				global::screen.left = 0; global::screen.top = 0;
+				global::screen.right = ew; global::screen.bottom = eh;
+			}
+		}
+
+		// #41: lọc double-EndScene: chỉ render overlay khi viewport trùng kích thước màn hình chính
+		if (global::screen.right > 0 && global::screen.bottom > 0)
+		{
+			D3DVIEWPORT9 vp = {};
+			if (SUCCEEDED(device->GetViewport(&vp)))
+			{
+				if ((int)vp.Width != global::screen.right || (int)vp.Height != global::screen.bottom)
+				{
+					in_endscene = false;
+					return o_endscene(device);
+				}
+			}
+		}
 
 		if (once)
 		{
@@ -126,7 +195,10 @@ namespace hooks
 			d3d::font::setup(d3d::font::hitmarker_small, "Gotham Pro Medium", 19, FW_BOLD);
 			d3d::font::setup(d3d::font::esp, "Gotham Pro Medium", 16, FW_DONTCARE);
 			d3d::font::reset();
-			global::screen = get_screen_size();
+			if (!global::screen.right || !global::screen.bottom)
+			{
+				global::screen = get_screen_size();
+			}
 
 			// Initialize ImGui DX9 & Win32 Backends
 			ImGui::CreateContext();
@@ -134,86 +206,72 @@ namespace hooks
 			io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 			io.ConfigDebugHighlightIdConflicts = false;
 
-			// Check font paths
+			// Match the macOS preview font setup exactly (same families, same pixel sizes, pixel-snapped oversampling)
+			// io.IniFilename = nullptr avoids a stale imgui.ini moving the fixed Neverlose window off-screen.
+			io.IniFilename = nullptr;
+
 			const char* font_dirs[] = {
 				"scripts/fonts/",
 				"assets/fonts/",
 				"cstrike/fonts/",
 				"../scripts/fonts/",
-				"../assets/fonts/"
+				"../assets/fonts/",
+				"../../scripts/fonts/"
+			};
+			auto find_font = [&](const char* file_name) -> std::string
+			{
+				for (const char* dir : font_dirs)
+				{
+					std::string path = std::string(dir) + file_name;
+					FILE* f = fopen(path.c_str(), "rb");
+					if (f) { fclose(f); return path; }
+				}
+				return std::string();
+			};
+			auto load_font = [&](const char* file_name, float size_px, const ImFontConfig* cfg, const ImWchar* ranges = nullptr) -> ImFont*
+			{
+				std::string path = find_font(file_name);
+				if (path.empty()) return nullptr;
+				return io.Fonts->AddFontFromFileTTF(path.c_str(), size_px, cfg, ranges);
 			};
 
-			std::string found_font_dir = "";
-			for (const char* dir : font_dirs)
-			{
-				std::string test_file = std::string(dir) + "AstriumTabs.ttf";
-				FILE* f = fopen(test_file.c_str(), "rb");
-				if (f)
-				{
-					fclose(f);
-					found_font_dir = dir;
-					break;
-				}
-			}
-
-			if (!found_font_dir.empty())
-			{
-				// 1. Base Main Font
-				ImFontConfig font_cfg;
-				font_cfg.OversampleH = 2;
-				font_cfg.OversampleV = 2;
-				font_cfg.PixelSnapH = true;
-				std::string f_main = found_font_dir + "Museo500.ttf";
-				Menu::font_main = io.Fonts->AddFontFromFileTTF(f_main.c_str(), 14.0f, &font_cfg);
-				if (!Menu::font_main)
-				{
-					std::string f_goth = found_font_dir + "GothamPro.ttf";
-					Menu::font_main = io.Fonts->AddFontFromFileTTF(f_goth.c_str(), 14.0f, &font_cfg);
-				}
-
-				// 2. FontAwesome Icon Merge into Default Font
-				ImFontConfig fa_cfg;
-				fa_cfg.MergeMode = true;
-				fa_cfg.PixelSnapH = true;
-				fa_cfg.OversampleH = 2;
-				fa_cfg.OversampleV = 2;
-				static const ImWchar fa_ranges[] = { 0xf000, 0xf976, 0 };
-				std::string f_fa = found_font_dir + "FontAwesome.ttf";
-				io.Fonts->AddFontFromFileTTF(f_fa.c_str(), 13.0f, &fa_cfg, fa_ranges);
-
-				// 3. Large Brand Header Font
-				ImFontConfig brand_cfg;
-				brand_cfg.OversampleH = 2;
-				brand_cfg.OversampleV = 2;
-				brand_cfg.PixelSnapH = true;
-				std::string f_brand = found_font_dir + "Museo900.ttf";
-				Menu::font_brand_title = io.Fonts->AddFontFromFileTTF(f_brand.c_str(), 24.0f, &brand_cfg);
-
-				// 4. Gamesense Vector Icon Font (AstriumTabs)
-				ImFontConfig skeet_cfg;
-				skeet_cfg.OversampleH = 2;
-				skeet_cfg.OversampleV = 2;
-				skeet_cfg.PixelSnapH = true;
-				static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
-				std::string f_skeet = found_font_dir + "AstriumTabs.ttf";
-				Menu::font_skeet_icons = io.Fonts->AddFontFromFileTTF(f_skeet.c_str(), 22.0f, &skeet_cfg, skeet_ranges);
-			}
-
-			if (!Menu::font_skeet_icons)
-			{
-				ImFontConfig skeet_cfg;
-				skeet_cfg.OversampleH = 2;
-				skeet_cfg.OversampleV = 2;
-				skeet_cfg.PixelSnapH = true;
-				skeet_cfg.FontDataOwnedByAtlas = false;
-				static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
-				Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f, &skeet_cfg, skeet_ranges);
-			}
-
+			ImFontConfig font_cfg;
+			font_cfg.OversampleH = 2;
+			font_cfg.OversampleV = 2;
+			font_cfg.PixelSnapH = true;
+			Menu::font_main = load_font("Museo500.ttf", 14.0f, &font_cfg);
 			if (!Menu::font_main)
-			{
+				Menu::font_main = load_font("GothamPro.ttf", 14.0f, &font_cfg);
+			if (!Menu::font_main)
 				Menu::font_main = io.Fonts->AddFontDefault();
-			}
+
+			ImFontConfig brand_cfg;
+			brand_cfg.OversampleH = 2;
+			brand_cfg.OversampleV = 2;
+			brand_cfg.PixelSnapH = true;
+			Menu::font_brand_title = load_font("Museo900.ttf", 16.0f, &brand_cfg);
+
+			ImFontConfig esp_cfg;
+			esp_cfg.OversampleH = 2;
+			esp_cfg.OversampleV = 2;
+			esp_cfg.PixelSnapH = true;
+			Menu::font_esp = load_font("GothamPro-Medium.ttf", 11.0f, &esp_cfg);
+			if (!Menu::font_esp) Menu::font_esp = Menu::font_main;
+			Menu::font_esp_small = load_font("GothamPro-Medium.ttf", 9.0f, &esp_cfg);
+			if (!Menu::font_esp_small) Menu::font_esp_small = Menu::font_main;
+
+			ImFontConfig skeet_cfg;
+			skeet_cfg.OversampleH = 2;
+			skeet_cfg.OversampleV = 2;
+			skeet_cfg.PixelSnapH = true;
+			skeet_cfg.FontDataOwnedByAtlas = false;
+			static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
+			Menu::font_skeet_icons = load_font("AstriumTabs.ttf", 22.0f, &skeet_cfg, skeet_ranges);
+			if (!Menu::font_skeet_icons)
+				Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f, &skeet_cfg, skeet_ranges);
+
+			// Sync the Neverlose popover keybind display with the real in-game menu hotkey
+			Menu::menu_toggle_vk = sets->menu.menu_key;
 
 			ImGui_ImplWin32_Init(global::window);
 			ImGui_ImplDX9_Init(device);
@@ -222,51 +280,59 @@ namespace hooks
 			once = false;
 		}
 
+		// #40: Surface ESP font phải được khởi tạo ngay khi có _surface (kể cả inject giữa trận)
+		if (!surf_fonts_ready && _surface)
+		{
+			surf::font::setup(surf::font::esp, "Gotham Pro", 17, fw_normal, ff_antialias | ff_dropshadow);
+			surf_fonts_ready = true;
+		}
+
 		if (sets->menu.panic)
 		{
 			sets->menu.opened = false;
+			Menu::show_menu = false; // #53: đồng bộ 1 nguồn truth
 
 			if (global::key[VK_NUMPAD5])
 				sets->menu.panic = false;
+			global::sendpacket = true;
 
+			in_endscene = false;
 			return o_endscene(device);
 		}
 
-		if (_engine && !_engine->in_game() && !global::map_changed)
+		// #08: khi không còn trong game -> clear toàn bộ con trỏ entity/cmd, tránh dangling (UAF)
+		if (_engine && !_engine->in_game())
 		{
-			events::bomb_timer::defuse_time = events::bomb_timer::explosion_time = events::hitmarker::timer = events::hitmarker::kill_timer = 0.f;
-			//ZeroMemory(legit::backtrack::records, sizeof(legit::backtrack::records));
-			legit::backtrack::draw = false;
-			for (int id = 0; id < 64; id++)
-				for (int tick = 0; tick < 10; tick++)
-					legit::backtrack::records[id][tick].valid = false;
-			legit::backtrack::best_record.valid = false;
-			if (!fonts)
+			global::local = nullptr;
+			global::weapon = nullptr;
+			global::local_observed = nullptr;
+			global::cmd = nullptr;
+
+			if (!global::map_changed)
 			{
-				if (_surface)
-					surf::font::setup(surf::font::esp, "Gotham Pro", 17, fw_normal, ff_antialias | ff_dropshadow);
-				fonts = true;
+				events::bomb_timer::defuse_time = events::bomb_timer::explosion_time = events::hitmarker::timer = events::hitmarker::kill_timer = 0.f;
+				legit::backtrack::clear_all();
+				legit::backtrack::best_record = legit::backtrack::crecord();
+				legit::backtrack::draw = false;
+				misc::fake_ping::clear();
+				{
+					std::lock_guard<std::mutex> lk(server::sounds_mutex);
+					server::sounds.clear();
+				}
+				esp::clear_effects();
+				global::map_changed = true;
 			}
-			global::map_changed = true;
 		}
 
-		//TODO : Ã³Ã±Ã®Ã¢Ã¥Ã°Ã¸Ã¥Ã­Ã±Ã²Ã¢Ã®Ã¢Ã Ã²Ã¼
-		for (int key_id = 0; key_id < 0xFE + 1; key_id++)
+		// #41: phát hiện cạnh phím theo FPS, nhưng KHÔNG xóa key_click ở đây
+		// (CreateMove sẽ consume key_click theo tickrate để không rớt phím bấm)
+		for (int key_id = 0; key_id <= 0xFE; key_id++)
 		{
-			if (key[key_id] != global::key[key_id])
+			if (key[key_id] != (bool)global::key[key_id])
 			{
-				key[key_id] = global::key[key_id];
-
-				global::key_click[key_id] = global::key[key_id];
-			}
-			else
-			{
-				global::key_click[key_id] = false;
-			}
-
-			if (global::key_click[key_id])
-			{
-				global::key_do[key_id] = !global::key_do[key_id];
+				key[key_id] = (bool)global::key[key_id];
+				global::key_click[key_id] = key[key_id];
+				if (key[key_id]) global::key_do[key_id] = !global::key_do[key_id];
 			}
 		}
 
@@ -366,6 +432,14 @@ namespace hooks
 
 		if (Menu::show_menu || sets->menu.opened)
 		{
+			// Lưu/tắt/khôi phục render state để menu không bạc màu/cháy sáng trên map HDR
+			DWORD old_srgb = FALSE, old_colorwrite = 0, old_alpha = FALSE;
+			device->GetRenderState(D3DRS_SRGBWRITEENABLE, &old_srgb);
+			device->GetRenderState(D3DRS_COLORWRITEENABLE, &old_colorwrite);
+			device->GetRenderState(D3DRS_ALPHABLENDENABLE, &old_alpha);
+			device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+			device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xFFFFFFFF);
+
 			ImGui_ImplDX9_NewFrame();
 			ImGui_ImplWin32_NewFrame();
 			ImGui::NewFrame();
@@ -375,8 +449,13 @@ namespace hooks
 			ImGui::EndFrame();
 			ImGui::Render();
 			ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+
+			device->SetRenderState(D3DRS_SRGBWRITEENABLE, old_srgb);
+			device->SetRenderState(D3DRS_COLORWRITEENABLE, old_colorwrite);
+			device->SetRenderState(D3DRS_ALPHABLENDENABLE, old_alpha);
 		}
 
+		in_endscene = false;
 		return o_endscene(device);
 	}
 
@@ -402,8 +481,17 @@ namespace hooks
 			d3d::font::reset();
 		if (_surface)
 			surf::font::setup(surf::font::esp, "Gotham Pro", 17, fw_normal, ff_antialias | ff_dropshadow);
+		surf_fonts_ready = true;
 		if (d3d::device)
+		{
 			global::screen = get_screen_size();
+			if (_engine)
+			{
+				int ew = 0, eh = 0;
+				_engine->get_screen_size(ew, eh);
+				if (ew > 0 && eh > 0) { global::screen.left = 0; global::screen.top = 0; global::screen.right = ew; global::screen.bottom = eh; }
+			}
+		}
 
 		return result;
 	}
@@ -443,6 +531,9 @@ namespace hooks
 			global::local = _ent_list->get_centity(global::local_id);
 
 		if (sets->misc.draw_mode == 0) misc::draw::draw();
+
+		// FOV circle & legit draw_fov chạy độc lập với visuals.enabled
+		esp::draw_screen_overlays();
 
 		if (!sets->visuals.enabled) return;
 
@@ -588,13 +679,33 @@ namespace hooks
 	// thx catalinadragan22 (c) // uc
 	// TODO: Ã¨Ã§Ã³Ã·Ã¨Ã²Ã¼ Ã¯Ã®Ã¤Ã°Ã®Ã¡Ã­Ã¥Ã¥
 	memory::vthook* netchannel;
+	CNetChan* netchannel_ptr = nullptr;
 	using send_datagram_fn = int(__thiscall*)(CNetChan*, /*void*,*/ void*);
 	send_datagram_fn o_send_datagram;
 	int __fastcall send_datagram_hook(CNetChan* netchannel, void*, void* datagram)
 	{
 		if (!o_send_datagram)
 			return 0;
-		if (!netchannel || sets->misc.fake_ping == 0 || !_engine || !_engine->in_game() /*|| datagram*/)
+		if (!netchannel || !_engine || !_engine->in_game())
+			return o_send_datagram(netchannel, datagram);
+
+		// #19: Fake Lag / Fake Duck choke packet thật (<= 14 tick) — chỉ choke datagram unreliable
+		if (datagram == nullptr && !sets->menu.panic &&
+			(sets->misc.fakelag_enabled || sets->misc.lag_factor > 0 || sets->misc.fake_duck))
+		{
+			static int real_choked = 0;
+			bool want_choke = !global::sendpacket;
+			if (want_choke && real_choked < 14)
+			{
+				real_choked++;
+				return 0; // thực sự không gửi packet tick này
+			}
+			if (!want_choke) real_choked = 0;
+			else real_choked = 0; // chạm trần 14 -> buộc gửi
+		}
+
+		// #20: fake_ping chỉ áp dụng khi không có reliable data (datagram == nullptr)
+		if (datagram != nullptr || sets->misc.fake_ping == 0)
 			return o_send_datagram(netchannel, datagram);
 
 		auto instate = netchannel->m_nInReliableState;
@@ -625,6 +736,7 @@ namespace hooks
 		o_create_move(ecx, sequence_number, input_sample_frametime, active);
 
 		global::cmd = nullptr;
+		global::realtime = (float)GetTickCount64() / 1000.f;
 
 		if (!_input)
 		{
@@ -661,22 +773,46 @@ namespace hooks
 				verified_usercmd = candidate;
 		}
 
-		if (_globals == nullptr && interfaces::pl_info_manager)
-			_globals = interfaces::pl_info_manager->get_globalvars();
+		// #01: ưu tiên CGlobalVars từ client.dll (CHLClient::Init), fallback server.dll nếu có
+		if (_globals == nullptr)
+			_globals = interfaces::resolve_globals();
 
 		if (!sets->menu.panic && _engine && _ent_list && _globals && _engine->is_connected() && _engine->in_game() && global::cmd && global::cmd->command_number != 0 &&
 			(global::local_id = _engine->get_local_id()) > 0 && (global::local = _ent_list->get_centity(global::local_id)))
 		{
 			Vector orig_angles = global::cmd->viewangles;
-			if ((global::map_changed || sets->misc.fake_ping == 0) && netchannel)
+
+			// #08/#20: đổi map -> clear backtrack 14 tick + fake_ping; KHÔNG ghi vtable vào CNetChan đã chết
+			if (global::map_changed)
 			{
-				netchannel->unhook();
-				netchannel = null;
-				o_send_datagram = null;
+				legit::backtrack::clear_all();
+				legit::backtrack::best_record = legit::backtrack::crecord();
+				misc::fake_ping::clear();
+				if (netchannel)
+				{
+					// CNetChan cũ đã bị destroy cùng map: chỉ hủy hook object, không động vào bộ nhớ cũ
+					netchannel->abandon();
+					delete netchannel;
+					netchannel = nullptr;
+					netchannel_ptr = nullptr;
+					o_send_datagram = nullptr;
+				}
+			}
+
+			if (sets->misc.fake_ping == 0 && netchannel)
+			{
+				if (netchannel_ptr && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel == netchannel_ptr)
+					netchannel->unhook();
+				netchannel->abandon();
+				delete netchannel;
+				netchannel = nullptr;
+				netchannel_ptr = nullptr;
+				o_send_datagram = nullptr;
 			}
 			else if (sets->misc.fake_ping > 0 && !netchannel && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
 			{
-				netchannel = new memory::vthook((dword**)_clientstate->m_NetChannel);
+				netchannel_ptr = _clientstate->m_NetChannel;
+				netchannel = new memory::vthook((dword**)netchannel_ptr);
 				if (netchannel)
 				{
 					o_send_datagram = (send_datagram_fn)netchannel->hook_function((dword)send_datagram_hook, 46);
@@ -684,8 +820,8 @@ namespace hooks
 			}
 
 			misc::remove();
-			if (interfaces::pl_info_manager)
-				_globals = interfaces::pl_info_manager->get_globalvars();
+			if (_globals == nullptr)
+				_globals = interfaces::resolve_globals();
 			if (_globals && _globals->interval_per_tick > 0.0f)
 				global::curtime = (float)global::local->get_tickbase() * _globals->interval_per_tick;
 			global::weapon = global::local->get_weapon();
@@ -746,13 +882,16 @@ namespace hooks
 				pBaseEntity->add_eflags(0x4000);
 			}*/
 
-			if ((sets->legit.enabled && (sets->legit.aim.fov > 0.f || sets->legit.backtrack.enabled || sets->legit.knifebot)) || sets->info.opened || sets->spec.opened || (sets->visuals.enabled && ((sets->visuals.esp_filter[0] && sets->visuals.esp_show[2]) || sets->visuals.crosshair == 2)))
-			{
-				server::local.type = global::weapon ? global::weapon->get_type() : weap_max;
+			// #32: cập nhật loại vũ khí local vô điều kiện mỗi tick (autopistol cần khi tắt Legit)
+			server::local.type = global::weapon ? global::weapon->get_type() : weap_max;
 
+			if ((sets->legit.enabled && (sets->legit.aim.fov > 0.f || sets->legit.backtrack.enabled || sets->legit.knifebot || sets->legit.trigger._enabled)) || sets->info.opened || sets->spec.opened || (sets->visuals.enabled && ((sets->visuals.esp_filter[0] && sets->visuals.esp_show[2]) || sets->visuals.crosshair == 2)))
+			{
 				legit::start();
 
-				for (int id = 0; id < _engine->get_max_clients(); id++)
+				// #32: duyệt 1..max_clients (bỏ worldspawn id 0, không bỏ sót player cuối)
+				int max_cl = _engine->get_max_clients();
+				for (int id = 1; id <= max_cl && id < 64; id++)
 				{
 					if (id == global::local_id)
 					{
@@ -836,8 +975,11 @@ namespace hooks
 			{
 				rage::anti_aim();
 			}
-			else if (!shot_fired && (global::cmd->buttons & IN_ATTACK) && (sets->rage.no_recoil || sets->misc.norecoil || sets->legit.aim.norecoil || sets->rage.no_spread))
+			else if (!shot_fired && (global::cmd->buttons & IN_ATTACK) &&
+				((sets->rage.enabled && (sets->rage.no_recoil || sets->rage.no_spread)) || sets->misc.norecoil ||
+				(sets->legit.aim.standalone_rcs && !global::legit_rcs_applied)))
 			{
+				// #27: chỉ chạy standalone RCS khi đúng feature bật & Legit chưa trừ recoil
 				rage::standalone_rcs();
 			}
 
@@ -845,9 +987,20 @@ namespace hooks
 			rage::normalize_angles(global::cmd->viewangles);
 			global::last_sent_angles = global::cmd->viewangles;
 			misc::draw::clear(true);
+			global::map_changed = false;
 		}
 		else
 		{
+			// #08: clear con trỏ khi chết/spectate/disconnect + reset map_changed
+			if (!_engine || !_engine->in_game() || !_engine->is_connected())
+			{
+				global::local = nullptr;
+				global::weapon = nullptr;
+				global::local_observed = nullptr;
+				global::cmd = nullptr;
+			}
+			global::map_changed = false;
+			global::sendpacket = true; // không để kẹt trạng thái choke khi chết/spectate
 			misc::draw::clear(false);
 		}
 
@@ -867,44 +1020,85 @@ namespace hooks
 			verified_usercmd->m_cmd = *global::cmd;
 			verified_usercmd->m_crc = global::cmd->GetChecksum();
 		}
+
+		// #41: consume key_click theo tickrate sau khi đã xử lý xong (không rớt phím bấm)
+		for (int k = 0; k <= 0xFE; k++)
+			global::key_click[k] = false;
 	}
 
 	using frame_stage_notify_fn = void(__thiscall*)(void*, clientframestage_t stage);
 	frame_stage_notify_fn o_frame_stage_notify;
 	void __fastcall frame_stage_notify_hook(void* ecx, void* edx, clientframestage_t stage)
 	{
-		// Custom 3D Player Model Changer applied before original so engine updates bones/bounds properly
-		if (_engine && _engine->is_connected() && _engine->in_game() && global::local && global::local->valid() && !sets->menu.panic)
+		// #47: Custom 3D Player Model Changer — precache qua string table + lưu/restore model index gốc
+		static std::unordered_map<int, int> saved_models;
+		auto restore_models = []()
 		{
-			if (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_POSTDATAUPDATE_START)
+			if (!_ent_list) { saved_models.clear(); return; }
+			for (auto& kv : saved_models)
 			{
-				if (sets->visuals.enable_custom_model && !ModelMgr::model_entries.empty() && _model_info)
+				centity* ent = _ent_list->get_centity(kv.first);
+				if (ent && ent->valid())
+					ent->set_model_index_virtual(kv.second);
+			}
+			saved_models.clear();
+		};
+
+		if (_engine && _engine->is_connected() && _engine->in_game() && !sets->menu.panic)
+		{
+			if (!sets->visuals.enable_custom_model)
+			{
+				restore_models();
+			}
+			else if (global::local && global::local->valid() && (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_POSTDATAUPDATE_START))
+			{
+				if (!ModelMgr::model_entries.empty() && _model_info)
 				{
 					int sel = sets->visuals.model_selection;
 					if (sel >= 0 && sel < (int)ModelMgr::model_entries.size())
 					{
 						const char* m_path = ModelMgr::model_entries[sel].model_path.c_str();
+
+						// Precache model vào bảng "modelprecache" để get_model_index không trả -1
+						if (_string_table_container)
+						{
+							INetworkStringTable* tbl = _string_table_container->FindTable("modelprecache");
+							if (tbl && tbl->FindStringIndex(m_path) < 0)
+								tbl->AddString(false, m_path, -1, nullptr);
+						}
+
 						int custom_idx = _model_info->get_model_index(m_path);
 						if (custom_idx <= 0)
 						{
 							std::string dl_path = "download/" + std::string(m_path);
+							if (_string_table_container)
+							{
+								INetworkStringTable* tbl = _string_table_container->FindTable("modelprecache");
+								if (tbl && tbl->FindStringIndex(dl_path.c_str()) < 0)
+									tbl->AddString(false, dl_path.c_str(), -1, nullptr);
+							}
 							custom_idx = _model_info->get_model_index(dl_path.c_str());
 						}
 
 						if (custom_idx > 0)
 						{
-							if (sets->visuals.custom_model_local_only || stage == FRAME_NET_UPDATE_POSTDATAUPDATE_START)
+							int lid = global::local_id;
+							if (saved_models.find(lid) == saved_models.end())
+								saved_models[lid] = global::local->get_model_index();
+							// Luôn áp dụng cho local nếu bật (dù local_only hay không)
+							if (!IsBadWritePtr(global::local, 0x100)) global::local->set_model_index_virtual(custom_idx);
+
+							if (!sets->visuals.custom_model_local_only && _ent_list)
 							{
-								global::local->set_model_index(custom_idx);
-							}
-							else if (_ent_list)
-							{
-								for (int i = 1; i <= _engine->get_max_clients(); i++)
+								for (int i = 1; i <= _engine->get_max_clients() && i < 64; i++)
 								{
+									if (i == lid) continue;
 									centity* ent = _ent_list->get_centity(i);
 									if (ent && ent->valid() && (sets->visuals.friends || ent->get_team() != global::local->get_team()))
 									{
-										ent->set_model_index(custom_idx);
+										if (saved_models.find(i) == saved_models.end())
+											saved_models[i] = ent->get_model_index();
+										if (!IsBadWritePtr(ent, 0x100)) ent->set_model_index_virtual(custom_idx);
 									}
 								}
 							}
@@ -914,11 +1108,8 @@ namespace hooks
 			}
 		}
 
-		// Call original FIRST so engine does not overwrite our visual thirdperson spinbot angles!
-		if (o_frame_stage_notify)
-			o_frame_stage_notify(ecx, stage);
-
-		// Apply visual Thirdperson Anti-Aim / Spinbot angles AFTER o_frame_stage_notify
+		// #56: Thirdperson local Spinbot — ghi vào CPlayerState::v_angle (deadflag + 0x4) ở FRAME_RENDER_START
+		// TRƯỚC khi gọi original/animation để engine đọc v_angle mới cho GetRenderAngles
 		if (stage == FRAME_RENDER_START && _engine && _engine->is_connected() && _engine->in_game() &&
 			global::local && global::local->valid() && global::local->get_life_state() == 0 && !sets->menu.panic)
 		{
@@ -927,23 +1118,43 @@ namespace hooks
 			{
 				qangle vis_ang = global::last_sent_angles;
 				rage::normalize_angles(vis_ang);
-				if (offsets::angles)
-					*(qangle*)((DWORD)global::local + offsets::angles) = vis_ang;
-				if (offsets::rotation)
+				// CPlayerState::v_angle = DT_BasePlayer deadflag + 4 — validate offset & writable trước khi ghi
+				if (offsets::deadflag && offsets::deadflag < 0x4000)
 				{
-					qangle render_rot = vis_ang;
-					render_rot.x = 0.0f;
-					*(qangle*)((DWORD)global::local + offsets::rotation) = render_rot;
+					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
+					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = vis_ang;
 				}
-				if (offsets::pose_parameters)
+				if (offsets::angles && offsets::angles < 0x4000)
+				{
+					qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
+					if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = vis_ang;
+				}
+				if (offsets::rotation && offsets::rotation < 0x4000)
+				{
+					qangle* rot = (qangle*)((DWORD)global::local + offsets::rotation);
+					if (!IsBadWritePtr(rot, sizeof(qangle)))
+					{
+						qangle render_rot = vis_ang;
+						render_rot.x = 0.0f;
+						*rot = render_rot;
+					}
+				}
+				if (offsets::pose_parameters && offsets::pose_parameters < 0x4000)
 				{
 					float* poses = (float*)((DWORD)global::local + offsets::pose_parameters);
-					float pnorm = max(0.0f, min(1.0f, (vis_ang.x + 90.0f) / 180.0f));
-					poses[0] = pnorm;
-					poses[11] = pnorm;
+					if (!IsBadWritePtr(poses, sizeof(float) * 12))
+					{
+						float pnorm = max(0.0f, min(1.0f, (vis_ang.x + 90.0f) / 180.0f));
+						poses[0] = pnorm;
+						poses[11] = pnorm;
+					}
 				}
 			}
 		}
+
+		// Call original AFTER setting visual angles
+		if (o_frame_stage_notify)
+			o_frame_stage_notify(ecx, stage);
 	}
 
 	memory::vthook* input;
@@ -952,7 +1163,11 @@ namespace hooks
 	cusercmd* __fastcall get_usercmd_hook(void* ecx, void* edx, int sequence_number)
 	{
 		if (!_input) return nullptr;
-		return &(*(cusercmd**)((DWORD)_input + USERCMDOFFSET))[sequence_number % MULTIPLAYER_BACKUP];
+		int idx = sequence_number % MULTIPLAYER_BACKUP;
+		if (idx < 0) idx += MULTIPLAYER_BACKUP;
+		cusercmd* arr = *(cusercmd**)((DWORD)_input + USERCMDOFFSET);
+		if (!arr || IsBadReadPtr(&arr[idx], sizeof(cusercmd))) return nullptr;
+		return &arr[idx];
 	}
 
 	memory::vthook* model_render;
@@ -960,17 +1175,17 @@ namespace hooks
 	draw_model_execute_fn o_draw_model_execute;
 	void __fastcall draw_model_execute_hook(void* ecx, void* edx, const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
 	{
-		if (!model_render)
+		if (!model_render || !o_draw_model_execute)
 			return;
 
-		model_render->unhook();
+		// #10: KHÔNG unhook/rehook vtable mỗi lần vẽ (race condition với multicore rendering)
+		// models::run gọi thẳng con trỏ hàm gốc đã lưu (models::draw_orig)
+		models::draw_orig = o_draw_model_execute;
 
 		if (_engine && _ent_list && _model_info && _render_view)
 			models::run(state, p_info, p_custom_bone_to_world);
-		else if (o_draw_model_execute)
+		else
 			o_draw_model_execute(ecx, state, p_info, p_custom_bone_to_world);
-
-		model_render->rehook();
 	}
 
 	inline void bypass_cheats_thirdperson()
@@ -1030,22 +1245,67 @@ namespace hooks
 				p_setup->origin.z = global::local->get_origin().z + 64.0f;
 			}
 
+			// #39: reset trạng thái thirdperson khi chết/respawn/đổi map
 			static bool prev_tp_state = false;
-			if (sets->visuals.thirdperson != prev_tp_state)
+			static int saved_sv_cheats = -1;
+			bool alive = global::local->get_life_state() == 0;
+			bool want_tp = sets->visuals.thirdperson && alive;
+			if (!alive || global::map_changed)
+			{
+				prev_tp_state = want_tp;
+				// Khôi phục sv_cheats khi chết / đổi map
+				if (!alive && saved_sv_cheats >= 0)
+				{
+					if (!sv_cheats && _cvar) sv_cheats = _cvar->find_var("sv_cheats");
+					if (sv_cheats && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
+						sv_cheats->m_nValue = saved_sv_cheats;
+					saved_sv_cheats = -1;
+				}
+			}
+
+			if (want_tp != prev_tp_state || (want_tp && !prev_tp_state))
 			{
 				bypass_cheats_thirdperson();
-				if (sets->visuals.thirdperson)
+				if (want_tp)
 				{
+					// Spoof sv_cheats phía client = 1 để engine cho phép CAM_ToThirdPerson trên server sv_cheats 0
+					if (!sv_cheats) sv_cheats = _cvar ? _cvar->find_var("sv_cheats") : nullptr;
+					if (sv_cheats && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
+					{
+						if (saved_sv_cheats < 0) saved_sv_cheats = sv_cheats->m_nValue;
+						sv_cheats->m_nValue = 1;
+					}
+					// Gọi thẳng engine CInput::CAM_ToThirdPerson (idx 32) + lệnh console dự phòng
+					if (_input)
+					{
+						if (!IsBadWritePtr(_input, 0xC0)) _input->cam_to_third_person();
+					}
 					_engine->clientcmd_unrestricted("thirdperson");
 				}
 				else
 				{
+					if (!sv_cheats && _cvar) sv_cheats = _cvar->find_var("sv_cheats");
+					if (sv_cheats && saved_sv_cheats >= 0 && !IsBadWritePtr(&sv_cheats->m_nValue, sizeof(int)))
+					{
+						sv_cheats->m_nValue = saved_sv_cheats;
+						saved_sv_cheats = -1;
+					}
+					if (_input)
+					{
+						if (!IsBadWritePtr(_input, 0xC0)) _input->cam_to_first_person();
+					}
 					_engine->clientcmd_unrestricted("firstperson");
 				}
-				prev_tp_state = sets->visuals.thirdperson;
+				prev_tp_state = want_tp;
 			}
 
-			if (sets->visuals.thirdperson)
+			if (_input && !IsBadWritePtr(_input, 0xC0))
+			{
+				bool* cam_tp = _input->m_fCameraInThirdPerson();
+				if (cam_tp) *cam_tp = want_tp;
+			}
+
+			if (want_tp)
 			{
 				qangle cam_angles = p_setup->angles;
 				if (sets->visuals.thirdperson_reverse)
@@ -1062,7 +1322,7 @@ namespace hooks
 
 				if (_engine_trace)
 				{
-					trace_t tr;
+					trace_t tr = {};
 					ray_t ray;
 					ray.Init(eye_pos, target_pos, Vector(-6, -6, -6), Vector(6, 6, 6));
 					itracefilter filter;
@@ -1085,9 +1345,11 @@ namespace hooks
 	get_vm_fov_fn o_get_vm_fov;
 	float __fastcall get_vm_fov_hook(void* ecx, void* edx)
 	{
-		if (!sets->menu.panic && sets->visuals.viewmodel_fov > 0.0f)
+		if (!sets->menu.panic && sets->visuals.enabled && sets->visuals.viewmodel_fov > 0.0f)
 			return sets->visuals.viewmodel_fov;
-		return ((cvar(vm_fov).value > 0 && !sets->menu.panic) ? cvar(vm_fov).value : (o_get_vm_fov ? o_get_vm_fov(ecx) : 68.0f));
+		if (!sets->menu.panic && sets->visuals.enabled && cvar(vm_fov).value > 0)
+			return cvar(vm_fov).value;
+		return o_get_vm_fov ? o_get_vm_fov(ecx) : 68.0f;
 	}
 
 	memory::vthook* surface;
@@ -1112,7 +1374,40 @@ namespace hooks
 
 	memory::vthook* engine_sound;
 	using emit_sound_fn = void(__thiscall*)(void*, irecipientfilter&, int, int, const char*, float, float, int, int, int, const Vector*, const Vector*, void*, bool, float, int);
+	using emit_sound_level_fn = void(__thiscall*)(void*, irecipientfilter&, int, int, const char*, float, int, int, int, int, const Vector*, const Vector*, void*, bool, float, int);
 	emit_sound_fn o_emit_sound;
+	emit_sound_level_fn o_emit_sound_level;
+
+	inline void handle_sound_event(int entity_index, const char* sample, const Vector* origin)
+	{
+		if (!sample || !_ent_list || !global::local || !sets->visuals.enabled) return;
+		if (!(sets->visuals.sound_esp || sets->visuals.footstep_rings || sets->visuals.esp_show[4] || sets->visuals.esp_show[5])) return;
+		if (entity_index < 0 || entity_index >= 64 || entity_index == global::local_id) return;
+		auto player = _ent_list->get_centity(entity_index);
+		if (!player || !player->valid()) return;
+		if (!sets->visuals.friends && player->get_team() == global::local->get_team()) return;
+
+		server::sound snd;
+		bool is_foot = (strstr(sample, "footstep") || strstr(sample, "player/footsteps"));
+		if (is_foot)
+		{
+			snd.position = (origin && !origin->IsZero()) ? *origin : player->get_abs_origin();
+			snd.time = global::curtime;
+			snd.col = (player->get_team() == 2) ? color(255, 100, 50) : color(50, 150, 255);
+		}
+		else if (strlen(sample) >= 3 && sample[0] == ')' && sample[1] == 'w' && sample[2] == 'e')
+		{
+			snd.position = player->get_abs_origin();
+			snd.time = global::curtime;
+			snd.col = color(255, 0, 0);
+		}
+		else return;
+
+		std::lock_guard<std::mutex> lk(server::sounds_mutex);
+		server::sounds.push_back(snd);
+		while (server::sounds.size() > 256) server::sounds.pop_front();
+	}
+
 	void __fastcall emit_sound_hook(void* ecx, void* edx, irecipientfilter& filter, int entity_index, int channel, const char* sample,
 		float volume, float attenuation, int flags, int pitch, int special_dsp,
 		const Vector* origin, const Vector* direction, void* shit, bool update_positions, float soundtime, int speakerentity)
@@ -1120,43 +1415,20 @@ namespace hooks
 		if (!o_emit_sound)
 			return;
 
-		if (sample && _ent_list && global::local &&
-			(sets->visuals.sound_esp || sets->visuals.footstep_rings || sets->visuals.esp_show[4] || sets->visuals.esp_show[5]) &&
-			entity_index >= 0 && entity_index < 64 && entity_index != global::local_id)
-		{
-			auto player = _ent_list->get_centity(entity_index);
-			if (player && player->valid())
-			{
-				if (sets->visuals.friends || player->get_team() != global::local->get_team())
-				{
-					if (strstr(sample, "footstep") || strstr(sample, "step") || strstr(sample, "player/footsteps"))
-					{
-						server::sound snd;
-						if (origin && !origin->IsZero())
-						{
-							snd.position = *origin;
-						}
-						else
-						{
-							snd.position = player->get_abs_origin();
-						}
-						snd.time = global::curtime;
-						snd.col = (player->get_team() == 2) ? color(255, 100, 50) : color(50, 150, 255);
-						server::sounds.push_back(snd);
-					}
-					else if (strlen(sample) >= 3 && sample[0] == ')' && sample[1] == 'w' && sample[2] == 'e') // weapon gunshot
-					{
-						server::sound snd;
-						snd.position = player->get_abs_origin();
-						snd.time = global::curtime;
-						snd.col = color(255, 0, 0);
-						server::sounds.push_back(snd);
-					}
-				}
-			}
-		}
-
+		handle_sound_event(entity_index, sample, origin);
 		o_emit_sound(ecx, filter, entity_index, channel, sample, volume, attenuation, flags, pitch, special_dsp, origin, direction, shit, update_positions, soundtime, speakerentity);
+	}
+
+	// #23: overload EmitSound index 5 với soundlevel_t
+	void __fastcall emit_sound_level_hook(void* ecx, void* edx, irecipientfilter& filter, int entity_index, int channel, const char* sample,
+		float volume, int soundlevel, int flags, int pitch, int special_dsp,
+		const Vector* origin, const Vector* direction, void* shit, bool update_positions, float soundtime, int speakerentity)
+	{
+		if (!o_emit_sound_level)
+			return;
+
+		handle_sound_event(entity_index, sample, origin);
+		o_emit_sound_level(ecx, filter, entity_index, channel, sample, volume, soundlevel, flags, pitch, special_dsp, origin, direction, shit, update_positions, soundtime, speakerentity);
 	}
 
 	memory::vthook* event_manager;
@@ -1172,17 +1444,18 @@ namespace hooks
 				if (strcmp(name, "bullet_impact") == 0)
 				{
 					int userid = p_event->get_int("userid");
-					if (_engine && _engine->get_player_for_userid(userid) == global::local_id && global::local && global::local->valid())
+					if (sets->visuals.enabled && sets->visuals.bullet_tracers && _engine && _engine->get_player_for_userid(userid) == global::local_id && global::local && global::local->valid())
 					{
 						cvector impact_pos(p_event->get_float("x"), p_event->get_float("y"), p_event->get_float("z"));
-						cvector eye_pos = global::local->get_eye_pos();
+						// #50: ưu tiên eye_pos lúc bắn (last_shot_eye_pos) thay vì vị trí hiện tại (trễ 1 RTT)
+						cvector eye_pos = esp::last_shot_eye_pos.IsZero() ? global::local->get_eye_pos() : esp::last_shot_eye_pos;
 						esp::add_bullet_tracer(eye_pos, impact_pos, sets->visuals.bullet_tracers_color);
 					}
 				}
 				else if (strcmp(name, "player_hurt") == 0)
 				{
 					int attacker_id = _engine ? _engine->get_player_for_userid(p_event->get_int("attacker")) : 0;
-					if (attacker_id == global::local_id)
+					if (sets->visuals.enabled && attacker_id == global::local_id)
 					{
 						esp::trigger_screen_hit_pulse();
 						int victim_id = _engine ? _engine->get_player_for_userid(p_event->get_int("userid")) : 0;
@@ -1199,7 +1472,7 @@ namespace hooks
 				else if (strcmp(name, "player_death") == 0)
 				{
 					int attacker_id = _engine ? _engine->get_player_for_userid(p_event->get_int("attacker")) : 0;
-					if (attacker_id == global::local_id)
+					if (sets->visuals.enabled && sets->visuals.kill_effect > 0 && attacker_id == global::local_id)
 					{
 						int victim_id = _engine ? _engine->get_player_for_userid(p_event->get_int("userid")) : 0;
 						centity* victim = _ent_list ? _ent_list->get_entity(victim_id) : nullptr;
@@ -1219,67 +1492,66 @@ namespace hooks
 
 	void do_them()
 	{
-		std::ofstream log("C:/obsidian_log.txt", std::ios::app);
-
 		if (global::window) {
 			o_wndproc = reinterpret_cast<wndproc>(SetWindowLongPtr(global::window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(wndproc_hook)));
-			log << "[+] o_wndproc hooked: " << std::hex << (DWORD)o_wndproc << std::endl;
+			console::write_hex("[+] o_wndproc hooked", (dword)o_wndproc, darkgreen);
 		}
 
 		if (game::signatures::d3d9_device && !IsBadReadPtr((void*)game::signatures::d3d9_device, sizeof(DWORD))) {
 			d3d9 = new memory::vthook((dword**)game::signatures::d3d9_device);
 			o_endscene = (endscene_fn)d3d9->hook_function((dword)endscene_hook, 42);
 			o_reset = (reset_fn)d3d9->hook_function((dword)reset_hook, 16);
-			log << "[+] d3d9 hooked" << std::endl;
+			console::write("[+] d3d9 hooked", darkgreen);
 		}
 
 		if (_panel && !IsBadReadPtr((void*)_panel, sizeof(DWORD))) {
 			panel = new memory::vthook((dword**)_panel);
 			o_painttraverse = (painttraverse_fn)panel->hook_function((dword)painttraverse_hook, 41);
-			log << "[+] panel hooked" << std::endl;
+			console::write("[+] panel hooked", darkgreen);
 		}
 
 		if (_surface && !IsBadReadPtr((void*)_surface, sizeof(DWORD))) {
 			surface = new memory::vthook((dword**)_surface);
 			o_lock_cursor = (lock_cursor_fn)surface->hook_function((dword)lock_cursor_hook, 62);
-			log << "[+] surface hooked" << std::endl;
+			console::write("[+] surface hooked", darkgreen);
 		}
 
 		if (_client && !IsBadReadPtr((void*)_client, sizeof(DWORD))) {
 			client = new memory::vthook((dword**)_client);
-			log << "[+] client hooked" << std::endl;
+			console::write("[+] client hooked", darkgreen);
 
 			o_create_move = (create_move_fn)client->hook_function((dword)create_move_hook, 21);
-			log << "[+] create_move hooked" << std::endl;
+			console::write("[+] create_move hooked", darkgreen);
 
 			o_frame_stage_notify = (frame_stage_notify_fn)client->hook_function((dword)frame_stage_notify_hook, 35);
-			log << "[+] frame_stage_notify hooked" << std::endl;
+			console::write("[+] frame_stage_notify hooked", darkgreen);
 		}
 
 		if (_model_render && !IsBadReadPtr((void*)_model_render, sizeof(DWORD))) {
 			model_render = new memory::vthook((dword**)_model_render);
 			o_draw_model_execute = (draw_model_execute_fn)model_render->hook_function((dword)draw_model_execute_hook, 19);
-			log << "[+] model_render hooked" << std::endl;
+			console::write("[+] model_render hooked", darkgreen);
 		}
 
 		if (_clientmode && !IsBadReadPtr((void*)_clientmode, sizeof(DWORD))) {
 			clientmode = new memory::vthook((dword**)_clientmode);
 			o_override_view = (override_view_fn)clientmode->hook_function((dword)override_view_hook, 16);
 			o_get_vm_fov = (get_vm_fov_fn)clientmode->hook_function((dword)get_vm_fov_hook, 32);
-			log << "[+] clientmode hooked" << std::endl;
+			console::write("[+] clientmode hooked", darkgreen);
 		}
 
 		if (_engine_sound && !IsBadReadPtr((void*)_engine_sound, sizeof(DWORD))) {
 			engine_sound = new memory::vthook((dword**)_engine_sound);
 			o_emit_sound = (emit_sound_fn)engine_sound->hook_function((dword)emit_sound_hook, 4);
-			log << "[+] engine_sound hooked" << std::endl;
+			o_emit_sound_level = (emit_sound_level_fn)engine_sound->hook_function((dword)emit_sound_level_hook, 5);
+			console::write("[+] engine_sound hooked (idx 4+5)", darkgreen);
 		}
 
 		if (_event_manager && !IsBadReadPtr((void*)_event_manager, sizeof(DWORD))) {
 			event_manager = new memory::vthook((dword**)_event_manager);
 			// igameeventmanager2::FireEventClientSide is vtable index 8 (10 = FreeEvent)
 			o_fire_event_clientside = (fire_event_clientside_fn)event_manager->hook_function((dword)fire_event_clientside_hook, 8);
-			log << "[+] event_manager hooked (idx 8)" << std::endl;
+			console::write("[+] event_manager hooked (idx 8)", darkgreen);
 		}
 	}
 
@@ -1302,8 +1574,13 @@ namespace hooks
 
 		if (netchannel)
 		{
-			console::write("removing send_datagram_hook");
-			netchannel->unhook();
+			if (netchannel_ptr && _clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel == netchannel_ptr)
+				netchannel->unhook();
+			netchannel->abandon();
+			delete netchannel;
+			netchannel = nullptr;
+			netchannel_ptr = nullptr;
+			o_send_datagram = nullptr;
 		}
 	}
 }

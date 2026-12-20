@@ -14,7 +14,7 @@ struct bind_t
 {
 	short is()
 	{
-		if (key == 0)
+		if (key <= 0 || key > 0xFE)
 			return bind_no_key;
 		if ((hold == 1 && global::key[key]) || (hold == 0 && global::key_do[key]))
 			return bind_true;
@@ -42,7 +42,6 @@ public:
 		int cont_hovered = -1;
 		int x = 100, y = 100, cur_tab = 0;
 		int menu_key = VK_INSERT;
-		int menu_key_idx = 0; // 0: INSERT, 1: DELETE, 2: HOME, 3: END, 4: TILDE (~), 5: F11, 6: F12, 7: RSHIFT
 	} menu;
 
 	struct
@@ -100,14 +99,12 @@ public:
 			bool standalone_rcs = false;
 
 			// Legit Autowall Minimum Damage
-			float autowall_min_damage = 10.0f;
-
+	
 			// Cranium Aimbot Extensions
 			bool auto_crouch = false;
 			bool predicted_position = false;
 			bool norecoil = false;
-			bool nospread = false;
-			int silent_mode = 0; // 0: Off, 1: Client Side, 2: Server Side, 3: Perfect Silent
+				int silent_mode = 0; // 0: Off, 1: Client Side, 2: Server Side, 3: Perfect Silent
 			int fov_selection = 0; // 0: Static, 1: Dynamic, 2: Distance-Based
 			int aim_usage = 0; // 0: Always, 1: On Key Hold, 2: On Attack
 		} aim;
@@ -137,7 +134,6 @@ public:
 		float min_damage_visible = 10.0f;
 		float min_damage_autowall = 15.0f;
 		int body_aim_mode = 0; // 0: Default, 1: Prefer, 2: Force
-		bool override_resolver = false;
 
 		// Anti-Aim (Pitch & Yaw Angles including Spinbot)
 		bool anti_aim = false;
@@ -145,6 +141,7 @@ public:
 		int pitch_aa = 0; // 0: Off, 1: Down (Emotion 89°), 2: Up (-89°), 3: Zero (0°)
 		int yaw_aa = 0;   // 0: Off, 1: Backwards (180°), 2: Spinbot (360°), 3: Jitter (±90°), 4: Sideways (90°)
 		float spin_speed = 25.0f;
+		int spin_mode = 0; // 0: Max-Speed liên tục, 1: Robotic / Stepped Spin
 		bool magic_bullet = false;
 		bool no_recoil = true;
 		bool no_spread = true;
@@ -154,6 +151,7 @@ public:
 	{
 		bool enabled = false;
 		bool friends = false;
+		bool chams_ignore_local = false;
 		int chams = 0;
 		bool chams_style[3] = { false, false, false };
 		bool other_chams[3] = { false, false, false };
@@ -179,9 +177,6 @@ public:
 
 		// Viewmodel FOV & Hand/Arm Color Customization
 		float viewmodel_fov = 90.0f;
-		float viewmodel_offset_x = 0.0f;
-		float viewmodel_offset_y = 0.0f;
-		float viewmodel_offset_z = 0.0f;
 		int hand_chams = 0; // 0: Disabled, 1: Solid Color, 2: Metallic Shaded, 3: Wireframe
 		color hand_color = color(255, 40, 90);
 		float fov = 0.0f;
@@ -190,7 +185,6 @@ public:
 		bool enable_custom_model = false;
 		bool custom_model_local_only = true;
 		int model_selection = 0;
-		char custom_model_path_input[256] = "models/player/cissia_zzz.mdl";
 
 		// Skeleton & Nightmode & Advanced ESP
 		bool skeleton = true;
@@ -212,26 +206,6 @@ public:
 		float head_accessory_size = 20.0f;
 		float head_accessory_height = 10.0f;
 
-		bool asian_hat = false;
-		color asian_hat_color = color(230, 215, 175);
-		float asian_hat_size = 20.0f;
-		float asian_hat_height = 10.0f;
-
-		bool halo_ring = false;
-		color halo_color = color(255, 230, 80);
-		float halo_radius = 12.0f;
-
-		bool devil_horns = false;
-		color devil_horns_color = color(255, 25, 40);
-		float devil_horns_size = 10.0f;
-
-		bool crown = false;
-		color crown_color = color(255, 215, 0);
-		float crown_size = 14.0f;
-
-		bool cat_ears = false;
-		color cat_ears_color = color(255, 105, 180);
-		float cat_ears_size = 10.0f;
 
 		// 3D Body & Ground FX (Energy Wings, Magic Circle Runes)
 		bool energy_wings = false;
@@ -263,9 +237,6 @@ public:
 		color item_light_beams_color = color(0, 200, 255);
 
 		// 3D Hitbox Capsule on Hit (Lồng hitbox trúng đạn)
-		bool hit_capsules = false;
-		color hit_capsules_color = color(255, 255, 255);
-		float hit_capsules_duration = 2.0f;
 
 		// Screen Hit Pulse & Vignette FX (Hiệu ứng viền màn hình khi bắn)
 		bool screen_hit_pulse = false;
@@ -308,15 +279,12 @@ public:
 		bool fl_spam_always = false;
 		int fake_ping = 0;
 		bool killshot = false;
-		int lag_mode = 0;
 		bind_t lag_spam = { false, 0 };
 		int lag_factor = 0;
 		bind_t fl_spam = { false, 0 };
 		bind_t airstuck = { false, 0 };
 		bind_t slowmotion = { false, 0 };
 		int sm_speed = 4;
-		bind_t record = { false, VK_NUMPAD7 };
-		bind_t play = { false, VK_NUMPAD8 };
 
 		// Neverlose CS:S Movement & Anti-Aim Exploits
 		bool fakelag_enabled = false;
@@ -324,7 +292,9 @@ public:
 		int fakelag_random = 0;
 		bool slow_walk = false;
 		float slow_walk_speed = 35.0f;
+		bind_t slow_walk_bind = { true, 0 };
 		bool fake_duck = false;
+		bind_t fake_duck_bind = { true, 0 };
 
 		// Cranium Misc Extensions
 		bool norecoil = false;

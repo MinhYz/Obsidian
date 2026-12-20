@@ -24,25 +24,48 @@ namespace misc
 			float time;
 		};
 
-		deque<state_t> states;
+		inline deque<state_t> states;
+		inline CNetChan* last_channel = nullptr;
+		inline int last_in_seq = -1;
+		inline std::mutex states_mutex;
 
+		inline void clear()
+		{
+			std::lock_guard<std::mutex> lock(states_mutex);
+			states.clear();
+			last_channel = nullptr;
+			last_in_seq = -1;
+		}
+
+		// Chỉ push khi m_nInSequenceNr thực sự tăng; reset khi netchannel/address đổi
 		void start(CNetChan* netchannel)
 		{
-			states.push_front({ netchannel->m_nInSequenceNr, netchannel->m_nInReliableState, _globals->realtime });
-			// 2048????
+			if (!netchannel || !_globals) return;
+			std::lock_guard<std::mutex> lock(states_mutex);
+			if (last_channel != netchannel)
+			{
+				states.clear();
+				last_channel = netchannel;
+				last_in_seq = -1;
+			}
+			int seq = netchannel->m_nInSequenceNr;
+			if (last_in_seq >= 0 && seq <= last_in_seq) return;
+			last_in_seq = seq;
+			states.push_front({ seq, netchannel->m_nInReliableState, _globals->realtime });
 			if (states.size() > 2048) states.pop_back();
 		}
 
 		void end(CNetChan* netchannel)
 		{
+			if (!netchannel || !_globals) return;
+			std::lock_guard<std::mutex> lock(states_mutex);
 			for (auto state : states)
 			{
-				//cout << "realtime: " << _globals->realtime << ", state.time: " << state.time << ", delta: " << (_globals->realtime - state.time)  << endl;
 				if ((_globals->realtime - state.time) > (float)((float)sets->misc.fake_ping / 1000.f))
 				{
 					netchannel->m_nInSequenceNr = state.in_seq;
 					netchannel->m_nInReliableState = state.in_rel;
-					break; // ???
+					break;
 				}
 			}
 		}
@@ -50,7 +73,7 @@ namespace misc
 
 	void autopistol()
 	{
-		/*if (cvar(antismac).value)
+		/*if (sets->misc.antismac)
 		{
 			return;
 			if (!global::weapon->is_pistol())
@@ -95,7 +118,7 @@ namespace misc
 
 		static bool undo = false;
 
-		if (!(global::cmd->buttons & IN_ATTACK) /*|| !global::key[VK_LBUTTON]*/ || !global::weapon || server::local.type != weap_pistol || global::curtime >= global::weapon->next_primary_attack() || (cvar(antismac).value && undo))
+		if (!global::cmd || !(global::cmd->buttons & IN_ATTACK) || !global::weapon || server::local.type != weap_pistol || global::curtime >= global::weapon->next_primary_attack() || (sets->misc.antismac && undo))
 		{
 			//if (undo)
 			//{
@@ -107,7 +130,7 @@ namespace misc
 
 		//mouse_input(MOUSEEVENTF_LEFTUP);
 		const auto id = global::weapon->get_weaponid();
-		if (cvar(antismac).value /*&& id != weapon_usp && id != weapon_glock*/)
+		if (sets->misc.antismac /*&& id != weapon_usp && id != weapon_glock*/)
 		{
 			//unpress_left_mouse_key();
 
@@ -133,17 +156,23 @@ namespace misc
 		if (!global::cmd || !global::local || !global::local->valid()) return;
 
 		int movetype = global::local->get_movetype();
-		if (movetype == 9 || movetype == 8) return;
+		if (movetype == movetype_ladder || movetype == movetype_noclip) return;
 
-		if (global::local->get_flags() & FL_ONGROUND) return;
+		int flags = global::local->get_flags();
+		static float old_yaw = 0.0f;
+		float current_yaw = global::cmd->viewangles.y;
+		// Cập nhật old_yaw cả khi đang đứng trên đất để tick đầu bay lên không bị giật
+		if (flags & FL_ONGROUND)
+		{
+			old_yaw = current_yaw;
+			return;
+		}
 
 		cvector velocity = global::local->get_velocity();
 		float speed = velocity.Length2D();
 
-		if (speed < 1.0f) return;
+		if (speed < 1.0f) { old_yaw = current_yaw; return; }
 
-		static float old_yaw = 0.0f;
-		float current_yaw = global::cmd->viewangles.y;
 		float yaw_delta = current_yaw - old_yaw;
 		old_yaw = current_yaw;
 
@@ -165,14 +194,35 @@ namespace misc
 		if (!global::cmd || !global::local || !global::local->valid()) return;
 
 		int movetype = global::local->get_movetype();
-		if (movetype == 9 || movetype == 8) return;
+		if (movetype == movetype_ladder || movetype == movetype_noclip) return;
 
 		if (global::cmd->buttons & IN_JUMP)
 		{
 			int flags = global::local->get_flags();
+			// Không chặn nhảy khi đang bơi dưới nước (mất khả năng nổi lên mặt nước)
+			if (flags & (FL_INWATER | FL_WATERJUMP)) return;
 			if (!(flags & FL_ONGROUND))
 			{
 				global::cmd->buttons &= ~IN_JUMP;
+			}
+			else
+			{
+				// Hit Chance (%): roll khi chạm đất, thất bại thì chờ ngắn rồi thử lại
+				int chance = max(0, min(100, sets->misc.aj_percent));
+				if (chance < 100)
+				{
+					static float retry_at = 0.0f;
+					if (global::realtime < retry_at)
+					{
+						global::cmd->buttons &= ~IN_JUMP;
+						return;
+					}
+					if (chance <= 0 || (rand() % 100) >= chance)
+					{
+						retry_at = global::realtime + 0.05f;
+						global::cmd->buttons &= ~IN_JUMP;
+					}
+				}
 			}
 		}
 	}
@@ -189,14 +239,15 @@ namespace misc
 
 	void lag()
 	{
-		if (!sets->misc.fakelag_enabled)
+		if (!sets->misc.fakelag_enabled && sets->misc.lag_factor <= 0)
 		{
 			global::sendpacket = true;
 			return;
 		}
 
 		static int choked_ticks = 0;
-		int target_choke = sets->misc.fakelag_limit > 0 ? sets->misc.fakelag_limit : 14;
+		int limit = sets->misc.fakelag_enabled ? (sets->misc.fakelag_limit > 0 ? sets->misc.fakelag_limit : 14) : sets->misc.lag_factor;
+		int target_choke = max(1, min(14, limit));
 		if (sets->misc.fakelag_random > 0)
 		{
 			target_choke = max(1, target_choke - (rand() % (sets->misc.fakelag_random + 1)));
@@ -217,9 +268,13 @@ namespace misc
 	void nightmode()
 	{
 		static bool in_nm = false;
-		if (in_nm != sets->visuals.nightmode || global::map_changed)
+		static float last_asus = 100.0f;
+		float want_asus = sets->visuals.asus_walls;
+		bool asus_changed = fabsf(want_asus - last_asus) > 0.5f;
+		if (in_nm != sets->visuals.nightmode || asus_changed || global::map_changed)
 		{
 			in_nm = sets->visuals.nightmode;
+			last_asus = want_asus;
 			if (!_mat_sys) return;
 
 			for (auto handle = _mat_sys->first_material(); handle != _mat_sys->invalid_material(); handle = _mat_sys->next_material(handle))
@@ -235,10 +290,14 @@ namespace misc
 					if (in_nm)
 					{
 						material->colour_modulate(0.15f, 0.15f, 0.25f);
+						material->alpha_modulate(1.0f);
 					}
 					else
 					{
 						material->colour_modulate(1.0f, 1.0f, 1.0f);
+						// ASUS walls: giảm alpha tường theo % (0..100), 100 = bình thường
+						float a = max(0.05f, min(1.0f, want_asus / 100.0f));
+						material->alpha_modulate(a);
 					}
 				}
 			}
@@ -295,20 +354,18 @@ namespace misc
 				"particle/particle_smokegrenade3"
 			};
 
+			const char* smoke_groups[] = { "ClientEffect textures", "Other textures", "Particle textures", nullptr };
 			for (const char* mat_name : smoke_materials)
 			{
 				if (!_mat_sys) continue;
-				auto mat = _mat_sys->find_material(mat_name, "ClientEffect textures");
-				if (mat && !IsBadReadPtr(mat, sizeof(DWORD)))
+				for (const char* grp : smoke_groups)
 				{
-					mat->set_materialvar_flag(MATERIAL_VAR_NO_DRAW, sets->visuals.remove[0]);
-					mat->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, sets->visuals.remove[0]);
-				}
-				auto mat_other = _mat_sys->find_material(mat_name, "Other textures");
-				if (mat_other && !IsBadReadPtr(mat_other, sizeof(DWORD)))
-				{
-					mat_other->set_materialvar_flag(MATERIAL_VAR_NO_DRAW, sets->visuals.remove[0]);
-					mat_other->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, sets->visuals.remove[0]);
+					auto mat = _mat_sys->find_material(mat_name, grp);
+					if (mat && !IsBadReadPtr(mat, sizeof(DWORD)))
+					{
+						mat->set_materialvar_flag(MATERIAL_VAR_NO_DRAW, sets->visuals.remove[0]);
+						mat->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, sets->visuals.remove[0]);
+					}
 				}
 			}
 			st_smoke = sets->visuals.remove[0];
@@ -336,6 +393,8 @@ namespace misc
 	{
 		if (!sets->misc.slow_walk || !global::cmd || !global::local || !global::local->valid())
 			return;
+		if (sets->misc.slow_walk_bind.is() == bind_false)
+			return;
 
 		float speed = sets->misc.slow_walk_speed > 0.0f ? sets->misc.slow_walk_speed : 35.0f;
 		float move_len = sqrtf(global::cmd->forwardmove * global::cmd->forwardmove + global::cmd->sidemove * global::cmd->sidemove);
@@ -350,6 +409,8 @@ namespace misc
 	inline void fake_duck()
 	{
 		if (!sets->misc.fake_duck || !global::cmd || !global::local || !global::local->valid())
+			return;
+		if (sets->misc.fake_duck_bind.is() == bind_false)
 			return;
 
 		if (!(global::local->get_flags() & FL_ONGROUND))
@@ -387,11 +448,56 @@ namespace misc
 		}
 	}
 
+	inline void fast_ladder()
+	{
+		if (!sets->misc.fast_ladder || !global::cmd || !global::local || !global::local->valid()) return;
+		if (global::local->get_movetype() != movetype_ladder) return;
+		if (global::cmd->buttons & IN_FORWARD) global::cmd->forwardmove = 450.0f;
+		else if (global::cmd->buttons & IN_BACK) global::cmd->forwardmove = -450.0f;
+		if (global::cmd->buttons & IN_MOVELEFT) global::cmd->sidemove = -450.0f;
+		else if (global::cmd->buttons & IN_MOVERIGHT) global::cmd->sidemove = 450.0f;
+	}
+
+	inline void circle_strafe()
+	{
+		if (!sets->misc.circle_strafe || !global::cmd || !global::local || !global::local->valid()) return;
+		if (sets->misc.circle_strafe_bind.is() == bind_false) return;
+		if (global::local->get_movetype() == movetype_ladder || global::local->get_movetype() == movetype_noclip) return;
+		// Giữ tốc độ tối đa theo phương ngang và xoay góc nhìn dần tạo quỹ đạo tròn
+		global::cmd->forwardmove = 0.0f;
+		global::cmd->sidemove = 450.0f;
+		global::cmd->viewangles.y += 0.45f;
+	}
+
+	inline void edge_jump()
+	{
+		if (!sets->misc.edge_jump || !global::cmd || !global::local || !global::local->valid() || !_engine_trace) return;
+		if (sets->misc.edge_jump_bind.is() != bind_true) return;
+		int flags = global::local->get_flags();
+		if (!(flags & FL_ONGROUND)) return;
+		if (flags & (FL_INWATER | FL_WATERJUMP)) return;
+		cvector vel = global::local->get_velocity();
+		float speed = vel.Length2D();
+		if (speed < 50.0f) return;
+		cvector origin = global::local->get_origin();
+		cvector dir = vel * (1.0f / speed);
+		cvector ahead = origin + dir * max(20.0f, speed * 0.12f);
+		ray_t ray;
+		ray.Init(ahead + cvector(0, 0, 8), ahead - cvector(0, 0, 64));
+		itracefilter filter;
+		filter.skip = global::local;
+		trace_t tr = {};
+		_engine_trace->trace_ray(ray, MASK_SOLID, &filter, &tr);
+		// Không còn mặt đất phía trước theo hướng di chuyển -> nhảy
+		if (tr.fraction >= 1.0f)
+			global::cmd->buttons |= IN_JUMP;
+	}
+
 	void pure_bypass()
 	{
 		if (!_cvar) return;
 		auto sv_pure = _cvar->find_var("sv_pure");
-		if (sv_pure)
+		if (sv_pure && sv_pure->m_nValue != 0)
 		{
 			sv_pure->set_value(0);
 		}
@@ -400,7 +506,16 @@ namespace misc
 	void run()
 	{
 		if (sets->misc.pure_bypass) pure_bypass();
-		if (!global::local || !global::local->valid()) return;
+
+		// Nightmode / ASUS walls chạy cả khi chết hoặc spectate
+		nightmode();
+
+		// reset map_changed ở đầu vòng xử lý dù local còn sống hay không
+		if (!global::local || !global::local->valid())
+		{
+			global::map_changed = false;
+			return;
+		}
 
 		if (sets->misc.fl_spam_always || sets->misc.fl_spam.is() == bind_true)
 			_engine->clientcmd_unrestricted("impulse 100");
@@ -411,13 +526,20 @@ namespace misc
 		else
 			global::sendpacket = true;
 
-		if (global::lock_cursor && !*global::lock_cursor) return;
+		bool locked = global::lock_cursor ? *global::lock_cursor : (!sets->menu.opened && !sets->menu.panic);
+		if (!locked) { global::map_changed = false; return; }
 
 		if (sets->misc.autopistol) autopistol();
 
 		if (sets->misc.autojump) autojump();
 
 		if (sets->misc.autostrafer) autostrafer();
+
+		if (sets->misc.fast_ladder) fast_ladder();
+
+		if (sets->misc.circle_strafe) circle_strafe();
+
+		if (sets->misc.edge_jump) edge_jump();
 
 		if (sets->misc.slow_walk) slow_walk();
 
@@ -429,7 +551,6 @@ namespace misc
 			global::cmd->tick_count += 200;
 
 		misc::draw::run();
-		nightmode();
 		global::map_changed = false;
 	}
 }

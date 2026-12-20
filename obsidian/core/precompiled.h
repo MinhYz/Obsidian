@@ -27,18 +27,19 @@
 #pragma comment(lib, "d3dx9.lib")
 #else
 #include <unistd.h>
+#include <cstdint>
 #include <sys/types.h>
 typedef void* HANDLE;
 typedef void* HWND;
 typedef void* HMODULE;
-typedef unsigned long DWORD;
+typedef uint32_t DWORD;
 typedef unsigned int UINT;
 typedef unsigned short WORD;
 typedef unsigned char BYTE;
-typedef long LONG;
+typedef int32_t LONG;
 typedef void* WNDPROC;
-typedef unsigned long WPARAM;
-typedef unsigned long LPARAM;
+typedef uintptr_t WPARAM;
+typedef intptr_t LPARAM;
 typedef int __int32;
 typedef long long __int64;
 typedef DWORD* PDWORD;
@@ -63,6 +64,7 @@ typedef struct { LONG x, y; } POINT;
 #define CreateFileA(a,b,c,d,e,f,g) ((HANDLE)0)
 #define CloseHandle(h) (0)
 #define CreateDirectoryW(path, attr) (0)
+#define CreateDirectoryA(path, attr) (0)
 #define GetPrivateProfileStringA(app, key, def, ret, size, file) (0)
 #define WritePrivateProfileStringA(app, key, val, file) (0)
 #define D3DCOLOR_RGBA(r,g,b,a) ((((a)&0xff)<<24)|(((r)&0xff)<<16)|(((g)&0xff)<<8)|((b)&0xff))
@@ -103,10 +105,14 @@ typedef struct { char cFileName[260]; } WIN32_FIND_DATAA;
 #include <memory>
 #include <cstring>
 #include <cstdlib>
+#include <cstdio>
+#include <cstdint>
 #include <iostream>
 #include <fstream>
 #include <deque>
 #include <chrono>
 #include <algorithm>
+#include <mutex>
+#include <atomic>
 
 using namespace std;

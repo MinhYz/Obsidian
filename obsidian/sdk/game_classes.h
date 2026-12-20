@@ -6,6 +6,33 @@
 #include "game_core.h"
 #include "../core/checksum_crc.h"
 class cweapon; // forward declaration meme
+// Resolve class_id động từ client->get_all_classes() để tránh hardcode sai build
+inline int resolve_class_id_by_name(const char* name, int fallback)
+{
+	if (!name || !game::interfaces::client) return fallback;
+	clientclass* cc = game::interfaces::client->get_all_classes();
+	for (; cc; cc = cc->next)
+	{
+		if (cc->name && _stricmp(cc->name, name) == 0)
+			return cc->class_id;
+	}
+	return fallback;
+}
+
+inline int get_ccsplayer_class_id()
+{
+	static int cached = -2;
+	if (cached == -2) cached = resolve_class_id_by_name("CCSPlayer", CCSPlayer);
+	return cached;
+}
+
+inline int get_plantedc4_class_id()
+{
+	static int cached = -2;
+	if (cached == -2) cached = resolve_class_id_by_name("CPlantedC4", CPlantedC4);
+	return cached;
+}
+
 
 class centity
 {
@@ -31,10 +58,12 @@ public:
 		return id;
 	}
 
-	bool is_player() // (c) iwebz kolo <3
+	bool is_player() // (c) iwebz kolo <3 — dùng class_id động thay vtable offset 0x200 cũ
 	{
-		typedef bool(__thiscall* IsPlayer_t)(PVOID);
-		return ((IsPlayer_t)(*(PDWORD)(*(PDWORD)(this) + 0x200)))(this);
+		if (!this || IsBadReadPtr(this, 0x10)) return false;
+		int cid = get_class_id();
+		if (cid < 0) return false;
+		return cid == get_ccsplayer_class_id();
 	}
 
 	int get_hp()
@@ -109,7 +138,9 @@ public:
 
 	int get_movetype()
 	{
-		return *(int*)((dword)this + offsets::move_type);
+		// m_MoveType / m_nMoveType là uint8_t (1 byte) trong Source Engine
+		if (!offsets::move_type) return movetype_none;
+		return (int)*(unsigned char*)((dword)this + offsets::move_type);
 	}
 
 	int get_model_index()
@@ -122,6 +153,14 @@ public:
 		*(int*)((dword)this + offsets::model_index) = index;
 	}
 
+	// C_BaseEntity::SetModelIndex virtual (vtable idx 75, RVA 0x91B70 — verified từ client.dll)
+	void set_model_index_virtual(int index)
+	{
+		if (!this || index < 0 || IsBadReadPtr(this, 4) || IsBadReadPtr(*(void**)this, sizeof(DWORD) * 76)) return;
+		typedef void(__thiscall* set_model_index_fn)(void*, int);
+		vfunc< set_model_index_fn >(this, 75)(this, index);
+	}
+
 	int get_money()
 	{
 		return *(int*)((dword)this + offsets::account);
@@ -129,13 +168,26 @@ public:
 
 	bool is_scoped()
 	{
-		if (!offsets::is_scoped) return false;
-		return *(bool*)((dword)this + offsets::is_scoped);
+		if (offsets::is_scoped)
+			return *(bool*)((dword)this + offsets::is_scoped);
+		// CS:S v92 không có netvar m_bIsScoped -> dùng m_iFOV < 90 (sniper zoom)
+		if (offsets::fov)
+		{
+			int f = *(int*)((dword)this + offsets::fov);
+			return f > 0 && f < 90;
+		}
+		return false;
 	}
 
 	int get_shots()
 	{
 		return *(int*)((dword)this + offsets::shots_fired);
+	}
+
+	float get_next_attack()
+	{
+		if (!offsets::next_attack) return 0.0f;
+		return *(float*)((dword)this + offsets::next_attack);
 	}
 	
 	char get_life_state() // e_ls
@@ -160,10 +212,12 @@ public:
 
 	float get_alpha()
 	{
+		if (!this || !_model_info) return -1.f;
 		auto model = this->get_model();
 		if (!model) return -1.f;
 
-		static imaterial* material[32]; _model_info->get_model_materials(model, 1, material);
+		imaterial* material[32] = { nullptr };
+		_model_info->get_model_materials(model, 1, material);
 		if (material[0])
 			return material[0]->get_alpha_modulation();
 
@@ -196,6 +250,82 @@ public:
 		if (!networkable) return true;
 
 		return networkable->is_dormant();
+	}
+
+	// ===== #25: Hitbox thật từ studiohdr_t / mstudiohitboxset_t / mstudiobbox_t =====
+	struct studiohitbox_t
+	{
+		cvector center;     // tâm bbox trong world space
+		cvector axis_x;     // vector bán trục X (world) đã nhân half-extent
+		cvector axis_y;
+		cvector axis_z;
+		int group;
+		int bone;
+	};
+
+	const studiohdr_t* get_studiohdr()
+	{
+		if (!this || !_model_info) return nullptr;
+		const model_t* model = this->get_model();
+		if (!model) return nullptr;
+		return get_studiohdr_from_model(model);
+	}
+
+	int get_studio_hitboxes(const matrix3x4_t* matrix, studiohitbox_t* out, int max_out, int set_index = 0)
+	{
+		if (!this || !matrix || !out || max_out <= 0) return 0;
+		const studiohdr_t* hdr = get_studiohdr();
+		if (!hdr) return 0;
+
+		if (set_index < 0 || set_index >= hdr->numhitboxsets) set_index = 0;
+		const int set_off = hdr->hitboxsetindex + set_index * (int)sizeof(mstudiohitboxset_t);
+		if (set_off <= 0 || IsBadReadPtr((const unsigned char*)hdr + set_off, sizeof(mstudiohitboxset_t))) return 0;
+		const mstudiohitboxset_t* set = (const mstudiohitboxset_t*)((const unsigned char*)hdr + set_off);
+		if (set->numhitboxes <= 0 || set->numhitboxes > 64) return 0;
+		const unsigned char* hb_base = (const unsigned char*)set + set->hitboxindex;
+		if (IsBadReadPtr(hb_base, (size_t)set->numhitboxes * sizeof(mstudiobbox_t))) return 0;
+
+		int count = 0;
+		for (int i = 0; i < set->numhitboxes && count < max_out; i++)
+		{
+			const mstudiobbox_t* hb = (const mstudiobbox_t*)(hb_base + i * sizeof(mstudiobbox_t));
+			if (hb->bone < 0 || hb->bone >= 128 || hb->bone >= hdr->numbones) continue;
+			if (hb->group < 1 || hb->group > 7) continue;
+
+			const matrix3x4_t& m = matrix[hb->bone];
+			const cvector local_center = (hb->bbmin + hb->bbmax) * 0.5f;
+			cvector world_center;
+			vector_transform(local_center, m, world_center);
+			if (!world_center.IsValid() || world_center.IsZero()) continue;
+
+			const cvector half = (hb->bbmax - hb->bbmin) * 0.5f;
+			// Các cột của ma trận bone chính là trục local X/Y/Z trong world space
+			const cvector col_x(m[0][0], m[1][0], m[2][0]);
+			const cvector col_y(m[0][1], m[1][1], m[2][1]);
+			const cvector col_z(m[0][2], m[1][2], m[2][2]);
+
+			studiohitbox_t& o = out[count++];
+			o.center = world_center;
+			o.axis_x = col_x * half.x;
+			o.axis_y = col_y * half.y;
+			o.axis_z = col_z * half.z;
+			o.group = hb->group;
+			o.bone = hb->bone;
+		}
+		return count;
+	}
+
+	// Tâm đầu thật theo studio hitbox (group 1), fallback bone hitbox_head cho model mặc định
+	cvector get_head_center(const matrix3x4_t* matrix)
+	{
+		if (matrix)
+		{
+			studiohitbox_t hbs[32];
+			int n = get_studio_hitboxes(matrix, hbs, 32);
+			for (int i = 0; i < n; i++)
+				if (hbs[i].group == hg_head) return hbs[i].center;
+		}
+		return get_hitbox(hitbox_head, const_cast<matrix3x4_t*>(matrix));
 	}
 
 	int get_class_id()
@@ -294,9 +424,9 @@ public:
 		return vfunc< get_collideable_fn>(this, 3)(this);
 	}
 
-	PVOID get_collision_property() // (c) iwebz kolo and mr-nv <3
+	PVOID get_collision_property() // C_BaseEntity vtable idx 3 trả ecx+0x19C (verified)
 	{
-		return (PVOID)((DWORD)this + 0x198);
+		return (PVOID)((DWORD)this + 0x19c);
 	}
 
 	iclientnetworkable* get_clientnetworkable() { return (iclientnetworkable*)((dword)this + 0x8); }
@@ -375,8 +505,9 @@ public:
 
 	cweapon* get_weapon()
 	{
+		if (!this || !_ent_list || !offsets::active_weapon) return nullptr;
 		dword weapon_handle = *(dword*)((dword)this + offsets::active_weapon);
-		if (weapon_handle == 0x0) return nullptr;
+		if (weapon_handle == 0x0 || weapon_handle == 0xFFFFFFFF) return nullptr;
 		cweapon* weapon = (cweapon*)_ent_list->get_centity_from_handle(weapon_handle);
 		return weapon;
 	}
@@ -445,8 +576,9 @@ public:
 
 	centity* get_spec_player()
 	{
-		auto spec_handler = *(dword*)(this + offsets::obs_target);
-		if (spec_handler == 0x0) return nullptr;
+		if (!this || !_ent_list || !offsets::obs_target) return nullptr;
+		auto spec_handler = *(dword*)((dword)this + offsets::obs_target);
+		if (spec_handler == 0x0 || spec_handler == 0xFFFFFFFF) return nullptr;
 		return _ent_list->get_centity_from_handle(spec_handler);
 	}
 
@@ -465,7 +597,7 @@ public:
 
 	int get_move_type()
 	{
-		return *(int*)((dword)this + offsets::move_type);
+		return get_movetype();
 	}
 
 	float get_flash_duration()
@@ -495,9 +627,10 @@ typedef struct
 class cweapon
 {
 public:
-	fileweaponinfo_t& get_data()
+	fileweaponinfo_t* get_data()
 	{
-		return game::signatures::get_wpn_data();
+		if (!this || !game::signatures::get_wpn_data) return nullptr;
+		return game::signatures::get_wpn_data(this);
 	}
 
 	bool is_silenced()
@@ -522,6 +655,12 @@ public:
 		if (!this || this->get_weaponid() == weapon_none) return (float)INT_MAX;
 
 		return *(float*)((dword)this + offsets::next_sec_attack);
+	}
+
+	bool is_reloading()
+	{
+		if (!this || !offsets::in_reload) return false;
+		return *(bool*)((dword)this + offsets::in_reload) != 0;
 	}
 
 	// TODO: ïåðåðàáîòàòü âñå ýòè is_%weapon_name% â îäèí get_type, à ëó÷øå íàéòè vfunc
@@ -686,7 +825,7 @@ public:
 };
 
 // iwebz kolo (c)
-void get_weapon_info(int weaponid, bool silencer, weaponinfo_t& winfo)
+inline void get_weapon_info(int weaponid, bool silencer, weaponinfo_t& winfo)
 {
 	weaponinfo_t wiInfo = {};
 	wiInfo.iBulletType = -1;

@@ -19,7 +19,7 @@ namespace events
 
 		inline void draw_box(int pos_x, int pos_y, string text_str, int alpha)
 		{
-			d3d::font::draw(d3d::font::hitmarker_small, pos_x, pos_y, color(20, 255, 20, alpha), DT_CENTER | DT_VCENTER, text_str.c_str());
+			d3d::font::draw(d3d::font::hitmarker_small, pos_x, pos_y, color(20, 255, 20, alpha), DT_CENTER | DT_VCENTER, "%s", text_str.c_str());
 		}
 
 		inline void on_fire_event(igameevent* event, const char* name)
@@ -71,11 +71,7 @@ namespace events
 		
 		inline void on_draw()
 		{
-			if (!sets->misc.killshot)
-			{
-				killstreak = 0;
-			}
-
+			// killstreak thuộc Hitmarker (reset trong round_start), killshot dùng killstreak2
 			if (!sets->visuals.hitmarker)
 			{
 				damage_did = 0;
@@ -113,7 +109,7 @@ namespace events
 				float percent = kill_timer - global::realtime + 1.f;
 				int alpha = (int)(127.f * percent);
 				int y = (int)((centery / 10.f * percent) - (centery / 4.f));
-				d3d::font::draw(d3d::font::hitmarker_big, centerx, y, color(255, 20, 20, alpha), DT_CENTER | DT_VCENTER, text.c_str());
+				d3d::font::draw(d3d::font::hitmarker_big, centerx, y, color(255, 20, 20, alpha), DT_CENTER | DT_VCENTER, "%s", text.c_str());
 			}
 			else
 			{
@@ -152,17 +148,19 @@ namespace events
 		{
 			if (!sets->visuals.enabled || !sets->visuals.bomb_timer || explosion_time == 0.f || !planted || f_exp_time <= 0.f) return;
 
-			float percent = ((explosion_time - global::curtime) / f_exp_time);
-			int x = (int)(global::screen.right * percent);
+			float percent = max(0.0f, min(1.0f, ((explosion_time - global::curtime) / f_exp_time)));
+			int x = max(0, (int)(global::screen.right * percent));
+			int exp_alpha = (explosion_time - global::curtime) > 0.f ? 255 : 0;
 
 			d3d::prim::filled_box(0, 0, x, 20, color((int)(255.f - (255.f * percent)), (int)(255.f * percent), 0));
-			d3d::font::draw(d3d::font::hitmarker_small, x + 5, 20, color((int)(255.f * percent), (int)(255.f - (255.f * percent)), 0), DT_CENTER, explosion_time > 0.f ? "%.1f" : "exploded", (explosion_time - global::curtime));
+			if (exp_alpha > 0)
+				d3d::font::draw(d3d::font::hitmarker_small, x + 5, 20, color((int)(255.f * percent), (int)(255.f - (255.f * percent)), 0), DT_CENTER, "%.1f", (explosion_time - global::curtime));
 			
 			if (defuse_time == 0.f || f_def_time <= 0.f) return;
 
-			float percent2 = ((defuse_time - global::curtime) / f_def_time);
-			percent = ((defuse_time - global::curtime) / f_exp_time);
-			x = (int)(global::screen.right * percent);
+			float percent2 = max(0.0f, min(1.0f, ((defuse_time - global::curtime) / f_def_time)));
+			percent = max(0.0f, min(1.0f, ((defuse_time - global::curtime) / f_exp_time)));
+			x = max(0, (int)(global::screen.right * percent));
 
 			d3d::prim::filled_box(0, 0, x, 20, color(0, (int)(255.f - (255.f * percent2)), (int)(255.f * percent2)));
 			d3d::font::draw(d3d::font::hitmarker_small, x + 5, 10, color(0, (int)(255.f * percent2), (int)(255.f - (255.f * percent2))), DT_CENTER | DT_VCENTER, "%.1f", (defuse_time - global::curtime));
@@ -173,10 +171,14 @@ namespace events
 	{
 		if (strcmp(name, "round_start") == 0)
 		{
+			hitmarker::killstreak = 0;
 			hitmarker::killstreak2 = 0;
 			hitmarker::timer = hitmarker::kill_timer = bomb_timer::defuse_time = bomb_timer::explosion_time = legit::aimbot::kill_delay = 0.f;
 			bomb_timer::planted = false;
-			server::sounds.clear();
+			{
+				std::lock_guard<std::mutex> lk(server::sounds_mutex);
+				server::sounds.clear();
+			}
 		}
 
 		hitmarker::on_fire_event(event, name);

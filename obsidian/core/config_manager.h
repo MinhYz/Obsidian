@@ -37,10 +37,51 @@ namespace configs
 	inline deque<an_var<bool>> bools;
 	inline deque<an_var<float>> floats;
 
+	inline string strip_extension(const string& file)
+	{
+		size_t slash = file.find_last_of("\\/");
+		size_t dot = file.find_last_of('.');
+		if (dot != string::npos && (slash == string::npos || dot > slash))
+		{
+			string ext = file.substr(dot);
+			if (_stricmp(ext.c_str(), ".txt") == 0 || _stricmp(ext.c_str(), ".ini") == 0)
+				return file.substr(0, dot);
+		}
+		return file;
+	}
+
+	inline string config_path(const string& file)
+	{
+		return "C:/obsidian/configs/" + strip_extension(file) + ".ini";
+	}
+
+	inline string resolve_existing_config(const string& file)
+	{
+		string name = strip_extension(file);
+		string candidates[] = {
+			"C:/obsidian/configs/" + name + ".ini",
+			"C:/obsidian/configs/" + name + ".txt",
+			"scripts/configs/" + name + ".ini",
+			"scripts/configs/" + name + ".txt",
+			"obsidian/configs/" + name + ".ini",
+			"cstrike/configs/" + name + ".ini"
+		};
+		for (const auto& c : candidates)
+		{
+			if (_access(c.c_str(), 0) != -1) return c;
+		}
+		return "";
+	}
+
 	inline void on_inject()
 	{
-		CreateDirectoryW(L"C:/obsidian", NULL);
-		CreateDirectoryW(L"C:/obsidian/configs", NULL);
+		CreateDirectoryA("C:/obsidian", NULL);
+		CreateDirectoryA("C:/obsidian/configs", NULL);
+
+		// Idempotent: preview/inject gọi nhiều lần không nhân đôi biến
+		bools.clear();
+		ints.clear();
+		floats.clear();
 
 		bools.push_back(an_var<bool>(&sets->info.opened, "information", "opened"));
 		ints.push_back(an_var<int>(&sets->info.x, "information", "x"));
@@ -158,17 +199,10 @@ namespace configs
 		bools.push_back(an_var<bool>(&sets->visuals.bomb_timer, "visuals.other", "bomb_timer"));
 		bools.push_back(an_var<bool>(&sets->visuals.remove[0], "visuals.other", "remove_smoke"));
 		bools.push_back(an_var<bool>(&sets->visuals.remove[1], "visuals.other", "remove_flash"));
-		bools.push_back(an_var<bool>(&sets->visuals.asian_hat, "visuals.hat", "asian_hat"));
-		ints.push_back(an_var<int>(&sets->visuals.asian_hat_color.r, "visuals.hat", "asian_hat_color.r"));
-		ints.push_back(an_var<int>(&sets->visuals.asian_hat_color.g, "visuals.hat", "asian_hat_color.g"));
-		ints.push_back(an_var<int>(&sets->visuals.asian_hat_color.b, "visuals.hat", "asian_hat_color.b"));
-		floats.push_back(an_var<float>(&sets->visuals.asian_hat_size, "visuals.hat", "asian_hat_size"));
-		floats.push_back(an_var<float>(&sets->visuals.asian_hat_height, "visuals.hat", "asian_hat_height"));
 
 		bools.push_back(an_var<bool>(&sets->legit.aim.auto_crouch, "legit.aim", "auto_crouch"));
 		bools.push_back(an_var<bool>(&sets->legit.aim.predicted_position, "legit.aim", "predicted_position"));
 		bools.push_back(an_var<bool>(&sets->legit.aim.norecoil, "legit.aim", "norecoil"));
-		bools.push_back(an_var<bool>(&sets->legit.aim.nospread, "legit.aim", "nospread"));
 		ints.push_back(an_var<int>(&sets->legit.aim.silent_mode, "legit.aim", "silent_mode"));
 		ints.push_back(an_var<int>(&sets->legit.aim.fov_selection, "legit.aim", "fov_selection"));
 		ints.push_back(an_var<int>(&sets->legit.aim.aim_usage, "legit.aim", "aim_usage"));
@@ -196,6 +230,163 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->misc.slowmotion.key, "misc", "slowmotion.key"));
 		ints.push_back(an_var<int>(&sets->misc.sm_speed, "misc", "sm_speed"));
 
+		// ---- Ragebot & Anti-Aim ----
+		bools.push_back(an_var<bool>(&sets->rage.enabled, "rage.main", "enabled"));
+		bools.push_back(an_var<bool>(&sets->rage.friends, "rage.main", "friends"));
+		bools.push_back(an_var<bool>(&sets->rage.autoscope, "rage.other", "autoscope"));
+		bools.push_back(an_var<bool>(&sets->rage.magic_bullet, "rage.other", "magic_bullet"));
+		bools.push_back(an_var<bool>(&sets->rage.no_recoil, "rage.other", "no_recoil"));
+		bools.push_back(an_var<bool>(&sets->rage.no_spread, "rage.other", "no_spread"));
+		bools.push_back(an_var<bool>(&sets->rage.anti_aim, "rage.antiaim", "anti_aim"));
+		bools.push_back(an_var<bool>(&sets->rage.spinbot, "rage.antiaim", "spinbot"));
+		ints.push_back(an_var<int>(&sets->rage.pitch_aa, "rage.antiaim", "pitch_aa"));
+		ints.push_back(an_var<int>(&sets->rage.yaw_aa, "rage.antiaim", "yaw_aa"));
+		floats.push_back(an_var<float>(&sets->rage.spin_speed, "rage.antiaim", "spin_speed"));
+		ints.push_back(an_var<int>(&sets->rage.spin_mode, "rage.antiaim", "spin_mode"));
+		floats.push_back(an_var<float>(&sets->rage.min_damage_visible, "rage.other", "min_damage_visible"));
+		floats.push_back(an_var<float>(&sets->rage.min_damage_autowall, "rage.other", "min_damage_autowall"));
+		ints.push_back(an_var<int>(&sets->rage.body_aim_mode, "rage.other", "body_aim_mode"));
+		for (int i = 0; i < 5; i++)
+			bools.push_back(an_var<bool>(&sets->rage.hitbox[i], "rage.other", "hitbox_" + to_str(i)));
+
+		// ---- Legit Aim extras ----
+		bools.push_back(an_var<bool>(&sets->legit.aim.disable_flashed, "legit.aim", "disable_flashed"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.disable_in_smoke, "legit.aim", "disable_in_smoke"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.disable_in_jump, "legit.aim", "disable_in_jump"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.draw_fov, "legit.aim", "draw_fov"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.use_first_bullet_settings, "legit.aim", "use_first_bullet_settings"));
+		floats.push_back(an_var<float>(&sets->legit.aim.other_fov, "legit.aim", "other_fov"));
+		floats.push_back(an_var<float>(&sets->legit.aim.other_smooth[0], "legit.aim", "other_smooth_x"));
+		floats.push_back(an_var<float>(&sets->legit.aim.other_smooth[1], "legit.aim", "other_smooth_y"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.enable_rcs, "legit.aim", "enable_rcs"));
+		bools.push_back(an_var<bool>(&sets->legit.aim.standalone_rcs, "legit.aim", "standalone_rcs"));
+
+		// ---- Visuals extras ----
+		bools.push_back(an_var<bool>(&sets->visuals.chams_ignore_local, "visuals.chams", "chams_ignore_local"));
+		ints.push_back(an_var<int>(&sets->visuals.hand_chams, "visuals.chams", "hand_chams"));
+		ints.push_back(an_var<int>(&sets->visuals.hand_color.r, "visuals.chams", "hand_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.hand_color.g, "visuals.chams", "hand_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.hand_color.b, "visuals.chams", "hand_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.viewmodel_fov, "visuals.other", "viewmodel_fov"));
+		floats.push_back(an_var<float>(&sets->visuals.fov, "visuals.other", "fov"));
+		bools.push_back(an_var<bool>(&sets->visuals.enable_custom_model, "visuals.other", "enable_custom_model"));
+		bools.push_back(an_var<bool>(&sets->visuals.custom_model_local_only, "visuals.other", "custom_model_local_only"));
+		ints.push_back(an_var<int>(&sets->visuals.model_selection, "visuals.other", "model_selection"));
+		bools.push_back(an_var<bool>(&sets->visuals.skeleton, "visuals.other", "skeleton"));
+		bools.push_back(an_var<bool>(&sets->visuals.nightmode, "visuals.other", "nightmode"));
+		floats.push_back(an_var<float>(&sets->visuals.asus_walls, "visuals.other", "asus_walls"));
+		bools.push_back(an_var<bool>(&sets->visuals.offscreen_esp, "visuals.other", "offscreen_esp"));
+		floats.push_back(an_var<float>(&sets->visuals.oof_size, "visuals.other", "oof_size"));
+		floats.push_back(an_var<float>(&sets->visuals.oof_radius, "visuals.other", "oof_radius"));
+		bools.push_back(an_var<bool>(&sets->visuals.footstep_rings, "visuals.other", "footstep_rings"));
+		bools.push_back(an_var<bool>(&sets->visuals.sound_esp, "visuals.other", "sound_esp"));
+		bools.push_back(an_var<bool>(&sets->visuals.flag_hk, "visuals.other", "flag_hk"));
+		bools.push_back(an_var<bool>(&sets->visuals.flag_scoped, "visuals.other", "flag_scoped"));
+		bools.push_back(an_var<bool>(&sets->visuals.flag_reloading, "visuals.other", "flag_reloading"));
+		bools.push_back(an_var<bool>(&sets->visuals.flag_flashed, "visuals.other", "flag_flashed"));
+		ints.push_back(an_var<int>(&sets->visuals.head_accessory, "visuals.hat", "head_accessory"));
+		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.r, "visuals.hat", "head_accessory_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.g, "visuals.hat", "head_accessory_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.b, "visuals.hat", "head_accessory_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.head_accessory_size, "visuals.hat", "head_accessory_size"));
+		floats.push_back(an_var<float>(&sets->visuals.head_accessory_height, "visuals.hat", "head_accessory_height"));
+		bools.push_back(an_var<bool>(&sets->visuals.energy_wings, "visuals.fx", "energy_wings"));
+		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.r, "visuals.fx", "energy_wings_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.g, "visuals.fx", "energy_wings_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.b, "visuals.fx", "energy_wings_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.energy_wings_size, "visuals.fx", "energy_wings_size"));
+		bools.push_back(an_var<bool>(&sets->visuals.magic_circle, "visuals.fx", "magic_circle"));
+		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.r, "visuals.fx", "magic_circle_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.g, "visuals.fx", "magic_circle_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.b, "visuals.fx", "magic_circle_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.magic_circle_size, "visuals.fx", "magic_circle_size"));
+		bools.push_back(an_var<bool>(&sets->visuals.bullet_tracers, "visuals.fx", "bullet_tracers"));
+		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.r, "visuals.fx", "bullet_tracers_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.g, "visuals.fx", "bullet_tracers_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.b, "visuals.fx", "bullet_tracers_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.bullet_tracers_duration, "visuals.fx", "bullet_tracers_duration"));
+		bools.push_back(an_var<bool>(&sets->visuals.impact_rings, "visuals.fx", "impact_rings"));
+		bools.push_back(an_var<bool>(&sets->visuals.laser_sight, "visuals.fx", "laser_sight"));
+		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.r, "visuals.fx", "laser_sight_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.g, "visuals.fx", "laser_sight_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.b, "visuals.fx", "laser_sight_color.b"));
+		floats.push_back(an_var<float>(&sets->visuals.laser_sight_length, "visuals.fx", "laser_sight_length"));
+		ints.push_back(an_var<int>(&sets->visuals.kill_effect, "visuals.fx", "kill_effect"));
+		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.r, "visuals.fx", "kill_effect_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.g, "visuals.fx", "kill_effect_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.b, "visuals.fx", "kill_effect_color.b"));
+		bools.push_back(an_var<bool>(&sets->visuals.item_light_beams, "visuals.fx", "item_light_beams"));
+		bools.push_back(an_var<bool>(&sets->visuals.screen_hit_pulse, "visuals.fx", "screen_hit_pulse"));
+		bools.push_back(an_var<bool>(&sets->visuals.grenade_trajectory, "visuals.fx", "grenade_trajectory"));
+		bools.push_back(an_var<bool>(&sets->visuals.grenade_warning, "visuals.fx", "grenade_warning"));
+		bools.push_back(an_var<bool>(&sets->visuals.fov_circle, "visuals.fx", "fov_circle"));
+		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.r, "visuals.fx", "fov_circle_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.g, "visuals.fx", "fov_circle_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.b, "visuals.fx", "fov_circle_color.b"));
+		bools.push_back(an_var<bool>(&sets->visuals.damage_indicator, "visuals.fx", "damage_indicator"));
+		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.r, "visuals.fx", "damage_indicator_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.g, "visuals.fx", "damage_indicator_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.b, "visuals.fx", "damage_indicator_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.health_bar_pos, "visuals.fx", "health_bar_pos"));
+		ints.push_back(an_var<int>(&sets->visuals.armor_bar_pos, "visuals.fx", "armor_bar_pos"));
+		ints.push_back(an_var<int>(&sets->visuals.name_pos, "visuals.fx", "name_pos"));
+		ints.push_back(an_var<int>(&sets->visuals.weapon_pos, "visuals.fx", "weapon_pos"));
+		ints.push_back(an_var<int>(&sets->visuals.hp_text_style, "visuals.fx", "hp_text_style"));
+		bools.push_back(an_var<bool>(&sets->visuals.thirdperson, "visuals.thirdperson", "thirdperson"));
+		floats.push_back(an_var<float>(&sets->visuals.thirdperson_dist, "visuals.thirdperson", "thirdperson_dist"));
+		bools.push_back(an_var<bool>(&sets->visuals.thirdperson_reverse, "visuals.thirdperson", "thirdperson_reverse"));
+		bools.push_back(an_var<bool>(&sets->visuals.rainbow_trail, "visuals.thirdperson", "rainbow_trail"));
+		ints.push_back(an_var<int>(&sets->visuals.trail_mode, "visuals.thirdperson", "trail_mode"));
+		floats.push_back(an_var<float>(&sets->visuals.trail_length, "visuals.thirdperson", "trail_length"));
+		floats.push_back(an_var<float>(&sets->visuals.rainbow_trail_speed, "visuals.thirdperson", "rainbow_trail_speed"));
+
+		// ---- Misc extras ----
+		ints.push_back(an_var<int>(&sets->misc.fake_ping, "misc", "fake_ping"));
+		bools.push_back(an_var<bool>(&sets->misc.fakelag_enabled, "misc", "fakelag_enabled"));
+		ints.push_back(an_var<int>(&sets->misc.fakelag_limit, "misc", "fakelag_limit"));
+		ints.push_back(an_var<int>(&sets->misc.fakelag_random, "misc", "fakelag_random"));
+		bools.push_back(an_var<bool>(&sets->misc.slow_walk, "misc", "slow_walk"));
+		floats.push_back(an_var<float>(&sets->misc.slow_walk_speed, "misc", "slow_walk_speed"));
+		bools.push_back(an_var<bool>(&sets->misc.slow_walk_bind.hold, "misc", "slow_walk_bind.hold"));
+		ints.push_back(an_var<int>(&sets->misc.slow_walk_bind.key, "misc", "slow_walk_bind.key"));
+		bools.push_back(an_var<bool>(&sets->misc.fake_duck, "misc", "fake_duck"));
+		bools.push_back(an_var<bool>(&sets->misc.fake_duck_bind.hold, "misc", "fake_duck_bind.hold"));
+		ints.push_back(an_var<int>(&sets->misc.fake_duck_bind.key, "misc", "fake_duck_bind.key"));
+		bools.push_back(an_var<bool>(&sets->misc.norecoil, "misc", "norecoil"));
+		bools.push_back(an_var<bool>(&sets->misc.antismac, "misc", "antismac_dup"));
+		bools.push_back(an_var<bool>(&sets->misc.circle_strafe_bind.hold, "misc", "circle_strafe_bind.hold"));
+		ints.push_back(an_var<int>(&sets->misc.circle_strafe_bind.key, "misc", "circle_strafe_bind.key"));
+		bools.push_back(an_var<bool>(&sets->misc.edge_jump_bind.hold, "misc", "edge_jump_bind.hold"));
+		ints.push_back(an_var<int>(&sets->misc.edge_jump_bind.key, "misc", "edge_jump_bind.key"));
+		ints.push_back(an_var<int>(&sets->misc.draw_mode, "misc", "draw_mode"));
+		floats.push_back(an_var<float>(&sets->misc.draw_time, "misc", "draw_time"));
+		bools.push_back(an_var<bool>(&sets->misc.draw_start.hold, "misc", "draw_start.hold"));
+		ints.push_back(an_var<int>(&sets->misc.draw_start.key, "misc", "draw_start.key"));
+		bools.push_back(an_var<bool>(&sets->misc.draw_clear.hold, "misc", "draw_clear.hold"));
+		ints.push_back(an_var<int>(&sets->misc.draw_clear.key, "misc", "draw_clear.key"));
+
+		// ---- Menu ----
+		bools.push_back(an_var<bool>(&sets->menu.opened, "menu", "opened"));
+		ints.push_back(an_var<int>(&sets->menu.menu_key, "menu", "menu_key"));
+		ints.push_back(an_var<int>(&sets->menu.cur_tab, "menu", "cur_tab"));
+
+		// ---- Bổ sung các field màu / phụ kiện còn thiếu ----
+		ints.push_back(an_var<int>(&sets->misc.draw_color.r, "misc", "draw_color.r"));
+		ints.push_back(an_var<int>(&sets->misc.draw_color.g, "misc", "draw_color.g"));
+		ints.push_back(an_var<int>(&sets->misc.draw_color.b, "misc", "draw_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.r, "visuals.fx", "impact_rings_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.g, "visuals.fx", "impact_rings_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.b, "visuals.fx", "impact_rings_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.r, "visuals.fx", "item_light_beams_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.g, "visuals.fx", "item_light_beams_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.b, "visuals.fx", "item_light_beams_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.r, "visuals.fx", "screen_hit_pulse_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.g, "visuals.fx", "screen_hit_pulse_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.b, "visuals.fx", "screen_hit_pulse_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.r, "visuals.fx", "grenade_trajectory_color.r"));
+		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.g, "visuals.fx", "grenade_trajectory_color.g"));
+		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.b, "visuals.fx", "grenade_trajectory_color.b"));
+
 		cvars.setup();
 		// TODO: fix console variables saving/loading
 		//for (auto cvar : cvars.all_cvars)
@@ -205,24 +396,20 @@ namespace configs
 	inline bool write(string file)
 	{
 		if (file.empty()) return false;
-
-		string path = "c:/obsidian/configs/" + file + ".txt";
+		CreateDirectoryA("C:/obsidian", NULL);
+		CreateDirectoryA("C:/obsidian/configs", NULL);
+		string path = config_path(file);
 
 		if (_access(path.c_str(), 0) == -1)
 		{
 			auto handle = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-			if (handle == INVALID_HANDLE_VALUE || !handle || !CloseHandle(handle) || _access(path.c_str(), 0) == -1)
-				return false;
+			if (handle == INVALID_HANDLE_VALUE || !handle) return false;
+			CloseHandle(handle);
 		}
 
-		for (auto var : bools)
-			var.write(path);
-
-		for (auto var : ints)
-			var.write(path);
-
-		for (auto var : floats)
-			var.write(path);
+		for (auto var : bools) var.write(path);
+		for (auto var : ints) var.write(path);
+		for (auto var : floats) var.write(path);
 
 		return true;
 	}
@@ -231,27 +418,17 @@ namespace configs
 	{
 		if (file.empty()) return false;
 
-		string path = "c:/obsidian/configs/" + file + ".txt";
-
-		if (_access(path.c_str(), 0) == -1)
+		string path = resolve_existing_config(file);
+		if (path.empty())
 		{
-			auto handle = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-			if (handle == INVALID_HANDLE_VALUE || !handle || !CloseHandle(handle) || _access(path.c_str(), 0) == -1)
-				return false;
-
-			write(file);
-
+			// File chưa tồn tại -> tạo mới với giá trị mặc định hiện tại
+			if (!write(file)) return false;
 			return false;
 		}
 
-		for (auto var : ints)
-			var.parse(path);
-
-		for (auto var : bools)
-			var.parse(path);
-
-		for (auto var : floats)
-			var.parse(path);
+		for (auto var : ints) var.parse(path);
+		for (auto var : bools) var.parse(path);
+		for (auto var : floats) var.parse(path);
 
 		return true;
 	}
@@ -259,21 +436,23 @@ namespace configs
 	inline vector<string> parse_configs()
 	{
 		vector<string> configs;
-
-		WIN32_FIND_DATAA find_data;
-
-		HANDLE file_handle = FindFirstFileA("c:/obsidian/configs/*.txt", &find_data);
-
-		if (file_handle != INVALID_HANDLE_VALUE)
+		const char* dirs[] = { "C:/obsidian/configs/*.ini", "scripts/configs/*.ini", "obsidian/configs/*.ini" };
+		for (const char* pattern : dirs)
 		{
+			WIN32_FIND_DATAA find_data;
+			HANDLE file_handle = FindFirstFileA(pattern, &find_data);
+			if (file_handle == INVALID_HANDLE_VALUE) continue;
 			do
 			{
-				configs.push_back(string(find_data.cFileName));
+				string fname(find_data.cFileName);
+				string stem = strip_extension(fname);
+				bool dup = false;
+				for (auto& c : configs) if (_stricmp(c.c_str(), stem.c_str()) == 0) { dup = true; break; }
+				if (!dup && stem != "." && stem != "..") configs.push_back(stem);
 			} while (FindNextFileA(file_handle, &find_data));
-
 			FindClose(file_handle);
 		}
-
 		return configs;
 	}
+
 }

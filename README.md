@@ -69,7 +69,7 @@ Obsidian is a modular C++ internal built around a DirectX 9 + ImGui overlay, wit
 
 - Default toggle key: `INSERT`
 - Panic key: `NUMPAD 5`
-- Layouts: Gamesense / Skeet, Neverlose, Aternos 3D, Synthetic, Fatality, Obsidian v4 and Neverlose v4
+- Default layout: **Neverlose v4** (Dark / Blue / Violet / Light), with Gamesense (Skeet) still switchable from the toolbar
 - Per-layout themes, color pickers, config manager and visual preview panels
 
 ---
@@ -124,7 +124,7 @@ obsidian_css/
 2. Select **Release | Win32 (x86)**.
 3. Build the solution. Outputs are written to `output/`:
    - `obsidian.dll` — internal framework
-   - `obsidian_injector.exe` — console injector / loader
+   - `obsidian_injector.exe` — Neverlose v4 GUI loader/injector (Win32 + DirectX 9 + ImGui)
 
 ### macOS / Linux Preview
 
@@ -145,10 +145,10 @@ clang++ -std=c++17 -O2 \
 
 ## Usage
 
-1. Launch Counter-Strike: Source.
-2. Run `obsidian_injector.exe`.
-3. Select the CS:S process and inject `obsidian.dll`.
-4. Press `INSERT` in-game to open or close the menu.
+1. Run `obsidian_injector.exe` (as Administrator) — its loader UI can wait for the game before you launch it.
+2. Launch Counter-Strike: Source (`hl2.exe`).
+3. Click **Launch** in the injector UI to inject `obsidian.dll` (enable **Auto-close** to close the loader automatically on success).
+4. Press `INSERT` (or the bound menu key, `M` also works after rebinding) in-game to open or close the Neverlose v4 menu.
 5. Use `NUMPAD 5` to trigger panic mode (disables active features and closes the menu).
 
 ---
@@ -170,6 +170,7 @@ clang++ -std=c++17 -O2 \
 - The Windows build targets DirectX 9; features rely on engine interfaces and offsets validated against the supported CSS binary.
 - Use the standalone preview target when working on menu/UI code without launching the game.
 - Keep custom model packs and fonts under `scripts/` so the loader can install them automatically.
+- `obsidian/models/player_anim_data.h` is generated from CS:S VPK files by `scripts/extract_css_preview.py` and is required to compile `menu.cpp` / `preview_mac.cpp`.
 
 ---
 

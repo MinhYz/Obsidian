@@ -16,28 +16,21 @@ namespace legit
 		bool undo = false;
 		float timer = 0.f;
 
-		// TODO: ñäåëàòü íà trace.hitgroup??
-		bool valid_hitbox(int hitbox)
+		// Dùng trace.hitgroup (1..7) thay vì hitbox ID cứng để đúng trên mọi model
+		bool valid_hitbox(int hitgroup)
 		{
-			switch (hitbox)
+			switch (hitgroup)
 			{
-			case 11: case 12: /*ãîëîâà è øåÿ*/
+			case 1: /* head */
 				return sets->legit.trigger.hitbox[0];
-				break;
-			case 10: /*âñÿ ãðóäü*/
+			case 2: /* chest */
 				return sets->legit.trigger.hitbox[1];
-				break;
-			case 0: case 9: /*ïàõ è æèâîò*/
+			case 3: /* stomach */
 				return sets->legit.trigger.hitbox[2];
-				break;
-			case 13: case 14: /*ëåâàÿ ðóêà*/
-			case 16: case 17: /*ïðàâàÿ ðóêà*/
+			case 4: case 5: /* arms */
 				return sets->legit.trigger.hitbox[3];
-				break;
-			case 1: case 2: case 4: /*ëåâàÿ íîãà*/
-			case 5: case 6: case 8: /*ïðàâàÿ íîãà*/
+			case 6: case 7: /* legs */
 				return sets->legit.trigger.hitbox[4];
-				break;
 			}
 			return false;
 		}
@@ -45,6 +38,10 @@ namespace legit
 		// ÿ íå çíàþ êàê ýòî íàçâàòü
 		void trace_forward(qangle viewangle, cvector position, centity* skip, trace_t* trace, float distance, unsigned int mask = 0x46004003)
 		{
+			if (!trace) return;
+			*trace = trace_t();
+			if (!_engine_trace) return;
+
 			cvector pos(0.f, 0.f, 0.f);
 			anglevectors(viewangle, &pos);
 			if (pos.IsZero()) return;
@@ -59,9 +56,19 @@ namespace legit
 			_engine_trace->trace_ray(ray, /*MASK_SOLID*/mask, &filter, trace);
 		}
 
+		inline bool weapon_can_trigger()
+		{
+			if (!global::weapon) return false;
+			int id = global::weapon->get_weaponid();
+			if (id == weapon_none || id == weapon_knife || id == weapon_c4 ||
+				id == weapon_he_grenade || id == weapon_flashbang || id == weapon_smoke_grenade)
+				return false;
+			return global::weapon->get_clip1() > 0;
+		}
+
 		void start()
 		{
-			if (!sets->legit.trigger._enabled || !global::weapon || global::weapon->get_weaponid() == weapon_knife)
+			if (!sets->legit.trigger._enabled || !weapon_can_trigger())
 				return;
 
 			if (undo)
@@ -78,13 +85,13 @@ namespace legit
 		void end()
 		{
 			short bind = sets->legit.trigger.bind.is();
-			if (!sets->legit.trigger._enabled || !global::weapon || !global::local || !global::cmd || (bind != bind_no_key && bind != bind_true) || global::weapon->get_weaponid() == weapon_knife || global::weapon->next_primary_attack() > global::curtime)
+			if (!sets->legit.trigger._enabled || !global::local || !global::cmd || !weapon_can_trigger() || (bind != bind_no_key && bind != bind_true) || global::weapon->next_primary_attack() > global::curtime)
 				return;
 
-			trace_t trace;
+			trace_t trace = {};
 			trace_forward(global::cmd->viewangles + (global::local->get_punch() * 2.f), global::local->get_eye_pos(), global::local, &trace, 8192.f);
 
-			if (!trace.m_pEnt || !trace.m_pEnt->valid() || trace.m_pEnt->get_class_id() != CCSPlayer || (!sets->legit.friends && trace.m_pEnt->get_team() == global::local->get_team()) || trace.allsolid || !valid_hitbox(trace.hitbox))
+			if (!trace.m_pEnt || !trace.m_pEnt->valid() || trace.m_pEnt->get_class_id() != get_ccsplayer_class_id() || (!sets->legit.friends && trace.m_pEnt->get_team() == global::local->get_team()) || trace.allsolid || !valid_hitbox(trace.hitgroup))
 			{
 				timer = 0.f;
 				return;
@@ -95,12 +102,13 @@ namespace legit
 
 			if (timer <= global::curtime)
 			{
-				if (cvar(antismac).value)
+				if (sets->misc.antismac)
 				{
 					send_mouse(0, 0, MOUSEEVENTF_LEFTDOWN);
 					undo = true;
 				}
 				else global::cmd->buttons |= IN_ATTACK;
+				timer = 0.f; // reset sau mỗi phát
 			}
 		}
 

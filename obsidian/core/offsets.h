@@ -5,45 +5,50 @@
 
 namespace offsets
 {
-	vector<RecvTable*> tables;
+	inline vector<RecvTable*> tables;
 
-	dword health;
-	dword flags;
-	dword life_state;
-	dword team;
-	dword active_weapon;
-	dword clip1;
-	dword next_prim_attack;
-	dword next_sec_attack;
-	dword tickbase;
-	dword origin;
-	dword view_offset;
-	dword velocity;
-	dword angles;
-	dword sim_time;
+	inline dword health = 0;
+	inline dword flags = 0;
+	inline dword life_state = 0;
+	inline dword team = 0;
+	inline dword active_weapon = 0;
+	inline dword clip1 = 0;
+	inline dword next_prim_attack = 0;
+	inline dword next_sec_attack = 0;
+	inline dword tickbase = 0;
+	inline dword origin = 0;
+	inline dword view_offset = 0;
+	inline dword velocity = 0;
+	inline dword angles = 0;
+	inline dword sim_time = 0;
 	dword account; // money
-	dword aimpunch;
-	dword shots_fired;
-	dword obs_target;
-	dword obs_mode;
-	dword armor;
-	dword c4_blow;
-	dword c4_timer;
-	dword model_index = 0x8C;
-	dword rotation = 0xCC;
-	dword pose_parameters = 0x510;
+	inline dword aimpunch = 0;
+	inline dword shots_fired = 0;
+	inline dword obs_target = 0;
+	inline dword obs_mode = 0;
+	inline dword armor = 0;
+	inline dword c4_blow = 0;
+	inline dword c4_timer = 0;
+	inline dword model_index = 0x9C; // verified: C_BaseEntity::GetModelIndex idx74 đọc [ecx+0x9C]
+	inline dword rotation = 0xCC;
+	inline dword pose_parameters = 0x510;
 	//dword coord_frame;
-	dword move_type = 0x178;
-	dword have_defuser;
+	inline dword move_type = 0x178;
+	inline dword have_defuser = 0;
 	//dword c4_defuse;
-	dword usp_silencer;
-	dword m4a1_silencer;
-	dword flash_duration;
-	dword flash_max_alpha;
-	dword is_scoped;
+	inline dword usp_silencer = 0;
+	inline dword m4a1_silencer = 0;
+	inline dword flash_duration = 0;
+	inline dword flash_max_alpha = 0;
+	inline dword is_scoped = 0;
+	inline dword deadflag = 0;
+	inline dword owner_entity = 0; // m_hOwnerEntity
+	inline dword fov = 0;          // m_iFOV (DT_BasePlayer) — dùng detect scope nếu không có m_bIsScoped
+	inline dword next_attack = 0; // m_flNextAttack (DT_BasePlayer)
+	inline dword in_reload = 0;   // m_bInReload (DT_BaseCombatWeapon / DT_CSPlayer)
 
 	// TODO : ïåðåðàáîòàòü cout â console::write
-	const char* initialize_tables()
+	inline const char* initialize_tables()
 	{
 		tables.clear(); // î÷èñòêà ìàññèâà
 
@@ -68,41 +73,36 @@ namespace offsets
 	}
 
 	//TODO : ïîíÿòü êàê ðàáîòàåò ýòà ðåêóðñèâíàÿ ôóíêöèÿ
-	dword get_property(RecvTable* table, const char* property_name, RecvProp** property = NULL)
+	inline dword get_property(RecvTable* table, const char* property_name, RecvProp** property = NULL)
 	{
-		int extraOffset = 0;
 		if (!table || !property_name)
-			return extraOffset;
+			return 0;
 		for (int i = 0; i < table->m_nProps; ++i)
 		{
 			RecvProp* recvProp = &table->m_pProps[i];
 			if (!recvProp->m_pVarName)
 				continue;
-			RecvTable* child = recvProp->m_pDataTable;
 
-			if (child && (child->m_nProps > 0))
+			if (_stricmp(recvProp->m_pVarName, property_name) == 0)
 			{
-				int tmp = get_property(child, property_name, property);
-
-				if (tmp)
-				{
-					extraOffset += (recvProp->m_Offset + tmp);
-				}
+				if (property)
+					*property = recvProp;
+				return recvProp->m_Offset;
 			}
 
-			if (_stricmp(recvProp->m_pVarName, property_name))
-				continue;
-
-			if (property)
-				*property = recvProp;
-
-			return (recvProp->m_Offset + extraOffset);
+			RecvTable* child = recvProp->m_pDataTable;
+			if (child && (child->m_nProps > 0))
+			{
+				dword tmp = get_property(child, property_name, property);
+				if (tmp)
+					return recvProp->m_Offset + tmp;
+			}
 		}
 
-		return extraOffset;
+		return 0;
 	}
 
-	dword get_offset(const char* table_name, const char* property_name)
+	inline dword get_offset(const char* table_name, const char* property_name)
 	{
 		if (tables.empty())
 			return 0x0;
@@ -121,13 +121,20 @@ namespace offsets
 			}
 		}
 
-		if (!p_table)
-		{
-			console::write(string("/offset/ ") + table_name + string(" | table wasn't found"), red);
-			return 0;
-		}
+		dword offset = 0;
+		if (p_table)
+			offset = get_property(p_table, property_name);
 
-		dword offset = get_property(p_table, property_name);
+		// Fallback: quét toàn bộ recv table (prop có thể nằm ở bảng cha như DT_BasePlayer)
+		if (!offset)
+		{
+			for (auto t : tables)
+			{
+				if (!t) continue;
+				offset = get_property(t, property_name);
+				if (offset) break;
+			}
+		}
 
 		if (offset) console::write_hex(string("/offset/ ") + table_name + string(" | ") + property_name, offset, green);
 		else console::write(string("/offset/ ") + table_name + string(" | ") + property_name + string(" wasn't found"), red);
@@ -136,7 +143,7 @@ namespace offsets
 	}
 
 	// TODO : äîðàáîòàòü
-	void dump()
+	inline void dump()
 	{
 		for (auto table : tables)
 		{
@@ -160,7 +167,7 @@ namespace offsets
 		}
 	}
 
-	void find_them()
+	inline void find_them()
 	{
 		auto result = initialize_tables();
 		cout << result << endl;
@@ -196,12 +203,20 @@ namespace offsets
 		dword dyn_pose = get_offset("DT_BaseAnimating", "m_flPoseParameter");
 		if (dyn_pose) pose_parameters = dyn_pose;
 		//coord_frame = get_offset("DT_CSPlayer", "m_fFlags") - sizeof(Vector) - sizeof(Vector) - sizeof(matrix3x4_t);
-		have_defuser = angles + sizeof(qangle);//get_offset("CCSPlayer", "m_bHasDefuser");
+		have_defuser = get_offset("DT_CSPlayer", "m_bHasDefuser");
+		if (!have_defuser) have_defuser = get_offset("DT_BasePlayer", "m_bHasDefuser");
 		//c4_defuse = get_offset("DT_PlantedC4", "m_flDefuseCountDown");
 		usp_silencer = get_offset("DT_WeaponUSP", "m_bSilencerOn");
 		m4a1_silencer = get_offset("DT_WeaponM4A1", "m_bSilencerOn");
 		flash_duration = get_offset("DT_CSPlayer", "m_flFlashDuration");
 		flash_max_alpha = get_offset("DT_CSPlayer", "m_flFlashMaxAlpha");
 		is_scoped = get_offset("DT_CSPlayer", "m_bIsScoped");
+		deadflag = get_offset("DT_BasePlayer", "deadflag");
+		owner_entity = get_offset("DT_BaseEntity", "m_hOwnerEntity");
+		fov = get_offset("DT_BasePlayer", "m_iFOV");
+		next_attack = get_offset("DT_BasePlayer", "m_flNextAttack");
+		if (!next_attack) next_attack = get_offset("DT_CSPlayer", "m_flNextAttack");
+		in_reload = get_offset("DT_BaseCombatWeapon", "m_bInReload");
+		if (!in_reload) in_reload = get_offset("DT_CSPlayer", "m_bInReload");
 	}
 }

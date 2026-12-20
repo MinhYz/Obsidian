@@ -78,7 +78,12 @@ inline Vector::Vector(float X, float Y, float Z)
 	CHECK_VALID(*this);
 }
 //===============================================
-inline Vector::Vector(void) { }
+inline Vector::Vector(void) { x = 0.0f; y = 0.0f; z = 0.0f; }
+//===============================================
+inline bool Vector::IsValid() const
+{
+	return std::isfinite(x) && std::isfinite(y) && std::isfinite(z);
+}
 //===============================================
 inline void Vector::Zero()
 {
@@ -179,7 +184,8 @@ __forceinline Vector& Vector::operator-=(float fl)
 //===============================================
 __forceinline  Vector& Vector::operator/=(float fl)
 {
-	Assert(fl != 0.0f);
+	if (fl == 0.0f || !std::isfinite(fl))
+		return *this;
 	float oofl = 1.0f / fl;
 	x *= oofl;
 	y *= oofl;
@@ -191,10 +197,9 @@ __forceinline  Vector& Vector::operator/=(float fl)
 __forceinline  Vector& Vector::operator/=(const Vector& v)
 {
 	CHECK_VALID(v);
-	Assert(v.x != 0.0f && v.y != 0.0f && v.z != 0.0f);
-	x /= v.x;
-	y /= v.y;
-	z /= v.z;
+	x = (v.x != 0.0f) ? x / v.x : 0.0f;
+	y = (v.y != 0.0f) ? y / v.y : 0.0f;
+	z = (v.z != 0.0f) ? z / v.z : 0.0f;
 	CHECK_VALID(*this);
 	return *this;
 }
@@ -334,6 +339,7 @@ inline Vector Vector::operator*(const Vector& v) const
 //===============================================
 inline Vector Vector::operator/(float fl) const
 {
+	if (fl == 0.0f || !std::isfinite(fl)) return Vector(0.0f, 0.0f, 0.0f);
 	Vector res;
 	res.x = x / fl;
 	res.y = y / fl;
@@ -344,9 +350,9 @@ inline Vector Vector::operator/(float fl) const
 inline Vector Vector::operator/(const Vector& v) const
 {
 	Vector res;
-	res.x = x / v.x;
-	res.y = y / v.y;
-	res.z = z / v.z;
+	res.x = (v.x != 0.0f) ? x / v.x : 0.0f;
+	res.y = (v.y != 0.0f) ? y / v.y : 0.0f;
+	res.z = (v.z != 0.0f) ? z / v.z : 0.0f;
 	return res;
 }
 inline float Vector::Dot(const Vector& vOther) const
@@ -356,12 +362,13 @@ inline float Vector::Dot(const Vector& vOther) const
 	return(a.x * vOther.x + a.y * vOther.y + a.z * vOther.z);
 }
 
-class VectorAligned : public Vector
+class alignas(16) VectorAligned : public Vector
 {
 public:
 	VectorAligned()
 	{
 		x = y = z = 0;
+		w = 0;
 	}
 
 	VectorAligned(const Vector& in)
@@ -369,6 +376,7 @@ public:
 		x = in.x;
 		y = in.y;
 		z = in.z;
+		w = 0;
 	}
 
 	float w;

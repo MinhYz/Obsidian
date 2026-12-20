@@ -86,13 +86,11 @@ echo 	sound\...	allow_from_disk
 echo }
 ) > "!CSS_PATH!\cstrike\cfg\pure_server_whitelist.txt"
 
-echo sv_pure -1 >> "!CSS_PATH!\cstrike\cfg\autoexec.cfg"
-echo sv_consistency 0 >> "!CSS_PATH!\cstrike\cfg\autoexec.cfg"
-echo cl_consistency 0 >> "!CSS_PATH!\cstrike\cfg\autoexec.cfg"
-
-echo sv_pure -1 >> "!CSS_PATH!\cstrike\cfg\listenserver.cfg"
-echo sv_consistency 0 >> "!CSS_PATH!\cstrike\cfg\listenserver.cfg"
-echo cl_consistency 0 >> "!CSS_PATH!\cstrike\cfg\listenserver.cfg"
+:: Ghi cvar tránh trùng lặp mỗi lần chạy (chỉ thêm nếu chưa có); bỏ cl_consistency (không tồn tại)
+for %%F in ("!CSS_PATH!\cstrike\cfg\autoexec.cfg" "!CSS_PATH!\cstrike\cfg\listenserver.cfg") do (
+    findstr /C:"sv_pure -1" "%%~F" >nul 2>&1 || echo sv_pure -1>>"%%~F"
+    findstr /C:"sv_consistency 0" "%%~F" >nul 2>&1 || echo sv_consistency 0>>"%%~F"
+)
 
 echo [+] sv_pure bypass configured successfully!
 echo.
@@ -107,35 +105,20 @@ if exist "scripts\models" (
     set "MODELS_SRC=%~dp0scripts\models"
 )
 
-:: Create custom folder in cstrike
-if not exist "!CSS_PATH!\cstrike\custom" mkdir "!CSS_PATH!\cstrike\custom"
-
-:: Install Akame cleanly in native path
+:: Cài model thẳng vào cstrike\models + cstrike\materials (đồng nhất với dllmain.cpp & injector.cpp,
+:: tránh nhân bản trong cstrike\custom)
 if exist "!MODELS_SRC!\akame" (
     echo [*] Installing Akame Skin in native path [models/player/legion/akame]...
-    set "AKAME_DEST=!CSS_PATH!\cstrike\custom\akame"
-    
-    mkdir "!AKAME_DEST!\materials" 2>nul
-    mkdir "!AKAME_DEST!\models" 2>nul
-    
-    xcopy /E /I /Y "!MODELS_SRC!\akame\materials" "!AKAME_DEST!\materials" >nul
-    xcopy /E /I /Y "!MODELS_SRC!\akame\models" "!AKAME_DEST!\models" >nul
-
+    xcopy /E /I /Y "!MODELS_SRC!\akame\materials" "!CSS_PATH!\cstrike\materials" >nul
+    xcopy /E /I /Y "!MODELS_SRC!\akame\models" "!CSS_PATH!\cstrike\models" >nul
     echo [+] Akame skin installed successfully!
 )
 
-:: Install Cissia ZZZ cleanly in native path
 if exist "!MODELS_SRC!\cissia_zzz" (
     echo.
     echo [*] Installing Cissia ZZZ Skin in native path...
-    set "CISSIA_DEST=!CSS_PATH!\cstrike\custom\cissia_zzz"
-    
-    mkdir "!CISSIA_DEST!\materials" 2>nul
-    mkdir "!CISSIA_DEST!\models" 2>nul
-    
-    xcopy /E /I /Y "!MODELS_SRC!\cissia_zzz\materials" "!CISSIA_DEST!\materials" >nul
-    xcopy /E /I /Y "!MODELS_SRC!\cissia_zzz\models" "!CISSIA_DEST!\models" >nul
-
+    xcopy /E /I /Y "!MODELS_SRC!\cissia_zzz\materials" "!CSS_PATH!\cstrike\materials" >nul
+    xcopy /E /I /Y "!MODELS_SRC!\cissia_zzz\models" "!CSS_PATH!\cstrike\models" >nul
     echo [+] Cissia ZZZ skin installed successfully!
 )
 

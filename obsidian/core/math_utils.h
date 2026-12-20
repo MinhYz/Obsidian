@@ -20,11 +20,13 @@ using std::min;
 
 inline void normalize_angle(qangle& angle)
 {
-	//while (angle.x > 89.f) angle.x -= 180.f;
-	//while (angle.x < -89.f) angle.x += 180.f;
+	if (!std::isfinite(angle.x)) angle.x = 0.0f;
+	if (!std::isfinite(angle.y)) angle.y = 0.0f;
+	if (!std::isfinite(angle.z)) angle.z = 0.0f;
 	angle.x = max(-89.f, min(angle.x, 89.f));
-	while (angle.y > 180.f) angle.y -= 360.f;
-	while (angle.y < -180.f) angle.y += 360.f;
+	angle.y = remainderf(angle.y, 360.0f);
+	if (angle.y > 180.0f) angle.y -= 360.0f;
+	else if (angle.y < -180.0f) angle.y += 360.0f;
 }
 
 #ifdef _WIN32
@@ -40,15 +42,17 @@ inline void RandomSeed(int iSeed)
 
 inline float RandomFloat(float flMinVal, float flMaxVal)
 {
+	if (!(flMaxVal > flMinVal)) return flMinVal;
 	static RandomFloatFn pRandomFloat = (RandomFloatFn)GetProcAddress(GetModuleHandleA("vstdlib.dll"), "RandomFloat");
 	if (pRandomFloat) return pRandomFloat(flMinVal, flMaxVal);
-	return flMinVal + static_cast<float>(rand()) / (static_cast<float>(RAND_MAX / (flMaxVal - flMinVal)));
+	return flMinVal + (flMaxVal - flMinVal) * (static_cast<float>(rand()) / ((float)RAND_MAX + 1.0f));
 }
 #else
 inline void RandomSeed(int iSeed) { srand(iSeed); }
 inline float RandomFloat(float flMinVal, float flMaxVal)
 {
-	return flMinVal + static_cast<float>(rand()) / (static_cast<float>(RAND_MAX / (flMaxVal - flMinVal)));
+	if (!(flMaxVal > flMinVal)) return flMinVal;
+	return flMinVal + (flMaxVal - flMinVal) * (static_cast<float>(rand()) / ((float)RAND_MAX + 1.0f));
 }
 #endif
 
@@ -72,19 +76,20 @@ inline void VectorAngles(const Vector& forward, qangle& angles)
 	normalize_angle(angles);
 }
 
-void vectorangles(const cvector& forward, qangle& angles)
+inline void vectorangles(const cvector& forward, qangle& angles)
 {
 	VectorAngles(forward, angles);
 }
 
-void sincos(float radians, float* sine, float* cosine)
+inline void sincos(float radians, float* sine, float* cosine)
 {
-	*sine = sinf(radians);
-	*cosine = cosf(radians);
+	if (sine) *sine = sinf(radians);
+	if (cosine) *cosine = cosf(radians);
 }
 
-void anglevectors(const qangle& angles, cvector* forward)
+inline void anglevectors(const qangle& angles, cvector* forward)
 {
+	if (!forward) return;
 	float sp, sy, cp, cy;
 
 	sincos(deg2rad(angles.y), &sy, &cy);

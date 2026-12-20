@@ -65,9 +65,19 @@ namespace ModelMgr
 				std::string fn(fd.cFileName);
 				if (fn.length() > 4 && fn.substr(fn.length() - 4) == ".mdl")
 				{
-					std::string full_model_path = sub_rel;
+					std::string rel = sub_rel;
+					// cstrike\custom chứa <ten_pack>/models/player/xxx.mdl -> bỏ prefix tên pack
+					if (base_folder.find("custom") != std::string::npos)
+					{
+						size_t slash = rel.find('/');
+						if (slash != std::string::npos) rel = rel.substr(slash + 1);
+					}
+					std::string full_model_path = rel;
 					if (base_folder.find("models") != std::string::npos)
-						full_model_path = "models/" + sub_rel;
+					{
+						if (rel.rfind("models/", 0) == 0) full_model_path = rel;
+						else full_model_path = "models/" + rel;
+					}
 
 					std::string display = fd.cFileName;
 					display = display.substr(0, display.length() - 4);

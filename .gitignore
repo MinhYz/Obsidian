@@ -45,7 +45,11 @@ obsidian-release-x86.zip
 
 # Runtime & OS Artifacts
 .DS_Store
+__pycache__/
+*.pyc
+bugs/
 *.ini
+!scripts/configs/default.ini
 donttouch.txt
 obsidian_test
 DXSDK_Jun10.exe

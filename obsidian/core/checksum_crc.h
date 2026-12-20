@@ -75,22 +75,22 @@ static const CRC32_t pulCRCTable[NUM_BYTES] =
 	0xb40bbe37, 0xc30c8ea1, 0x5a05df1b, 0x2d02ef8d
 };
 
-void CRC32_Init(CRC32_t* pulCRC)
+inline void CRC32_Init(CRC32_t* pulCRC)
 {
 	*pulCRC = CRC32_INIT_VALUE;
 }
 
-void CRC32_Final(CRC32_t* pulCRC)
+inline void CRC32_Final(CRC32_t* pulCRC)
 {
 	*pulCRC ^= CRC32_XOR_VALUE;
 }
 
-CRC32_t	CRC32_GetTableEntry(unsigned int slot)
+inline CRC32_t	CRC32_GetTableEntry(unsigned int slot)
 {
 	return pulCRCTable[(unsigned char)slot];
 }
 
-void CRC32_ProcessBuffer(CRC32_t* pulCRC, const void* pBuffer, int nBuffer)
+inline void CRC32_ProcessBuffer(CRC32_t* pulCRC, const void* pBuffer, int nBuffer)
 {
 	CRC32_t ulCrc = *pulCRC;
 	unsigned char* pb = (unsigned char*)pBuffer;

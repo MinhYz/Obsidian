@@ -5,7 +5,7 @@
 #include "../core/color.h"
 namespace d3d
 {
-	IDirect3DDevice9* device;
+	inline IDirect3DDevice9* device = nullptr;
 
 	namespace font
 	{
@@ -34,19 +34,21 @@ namespace d3d
 			dword scale, flags;
 		};
 
-		font_info fonts_info[max_fonts];
-		LPD3DXFONT fonts[max_fonts];
+		inline font_info fonts_info[max_fonts];
+		inline LPD3DXFONT fonts[max_fonts] = {};
 
 		void setup(e_font font_id, const char* name, dword scale, dword flags = NULL)
 		{
+			if (font_id < 0 || font_id >= max_fonts) return;
 			fonts_info[font_id] = font_info(name, scale, flags);
 		}
 
 		long reset()
 		{
+			if (!device) return S_OK;
 			for (int font_id = 0; font_id < max_fonts; font_id++)
 			{
-				if (!fonts[font_id])
+				if (!fonts[font_id] && fonts_info[font_id].name)
 				{
 					D3DXCreateFontA(device, fonts_info[font_id].scale, 0, fonts_info[font_id].flags, 0, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLEARTYPE_NATURAL_QUALITY, DEFAULT_PITCH | FF_DONTCARE, fonts_info[font_id].name, &fonts[font_id]);
 				}
@@ -75,6 +77,7 @@ namespace d3d
 
 		inline rect size(e_font font_id, const char* text, ...)
 		{
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return { 0, 0, 0, 0 };
 			char buf[1024] = { '\0' };
 			va_list va_alist;
 			va_start(va_alist, text);
@@ -93,7 +96,7 @@ namespace d3d
 
 		inline rect size_w(e_font font_id, const wchar_t* text, int wchars_num = -1)
 		{
-			if (!fonts[font_id]) return { 0, 0, 0, 0 };
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return { 0, 0, 0, 0 };
 			rect size = { 0, 0, 0, 0 };
 			fonts[font_id]->DrawTextW(0, text, wchars_num == -1 ? wcslen(text) : wchars_num, &size, DT_CALCRECT, D3DCOLOR_RGBA(0, 0, 0, 255));
 
@@ -111,7 +114,7 @@ namespace d3d
 			vsprintf_s(buf, fmt, va_alist);
 			va_end(va_alist);
 
-			if (!fonts[font_id]) return;
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return;
 			rect position = { x, y, 0, 0 };
 
 			if (flag != null)
@@ -128,6 +131,7 @@ namespace d3d
 
 		void draw_w(e_font font_id, int x, int y, color p_color, DWORD flag, const wchar_t* fmt, ...)
 		{
+			if (!device || font_id < 0 || font_id >= max_fonts || !fonts[font_id]) return;
 			wchar_t buf[1024] = { '\0' };
 			va_list va_alist;
 			va_start(va_alist, fmt);
@@ -230,8 +234,9 @@ namespace d3d
 
 		IDirect3DTexture9* primitive = null;*/
 
-		void filled_box(long x, long y, long x1, long y1, color p_color)
+		inline void filled_box(long x, long y, long x1, long y1, color p_color)
 		{
+			if (!device) return;
 			D3DRECT position = { x, y, x1, y1 };
 			device->Clear(0x1, &position, D3DCLEAR_TARGET, p_color.to_d3d(), 0.f, 0x0);
 			//if (generate_texture(&primitive, p_color.to_d3d()))
@@ -275,8 +280,9 @@ namespace d3d
 		//}
 		}
 
-		void bordered_box(long x, long y, long x1, long y1, color p_color)
+		inline void bordered_box(long x, long y, long x1, long y1, color p_color)
 		{
+			if (!device) return;
 			filled_box(x, y, x1, y + 1, p_color);  //  xy._____.x1y
 			filled_box(x, y, x + 1, y1, p_color);  //    |     |
 			filled_box(x, y1 - 1, x1, y1, p_color);//    |     |
@@ -335,11 +341,12 @@ namespace d3d
 		}*/
 	}
 	
-	rect get_screen_size()
+	inline rect get_screen_size()
 	{
-		D3DVIEWPORT9 viewport;
+		if (!device) return { 0, 0, 0, 0 };
+		D3DVIEWPORT9 viewport = {};
 		device->GetViewport(&viewport);
-		return { (int)viewport.X, (int)viewport.Y, (int)viewport.Width, (int)viewport.Height };
+		return { (int)viewport.X, (int)viewport.Y, (int)viewport.X + (int)viewport.Width, (int)viewport.Y + (int)viewport.Height };
 	}
 
 	//(c) tgf a5

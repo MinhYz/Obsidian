@@ -176,7 +176,10 @@
     <ClInclude Include="legacy\ui_spectators.h">
       <Filter>legacy</Filter>
     </ClInclude>
-    <ClInclude Include="models\accessories_mesh.h">
+        <ClInclude Include="models\player_anim_data.h">
+      <Filter>models</Filter>
+    </ClInclude>
+<ClInclude Include="models\accessories_mesh.h">
       <Filter>models</Filter>
     </ClInclude>
     <ClInclude Include="models\model_assets.h">

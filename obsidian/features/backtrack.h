@@ -3,6 +3,7 @@
 #include "../core/state.h"
 #include "legit_utils.h"
 #include "autowall.h"
+#include "../sdk/network.h"
 //#include "aimbot.h"
  // TODO: ñäåëàòü ïàïêó äëÿ legit, ñäåëàòü ôàéë misc äëÿ set_points/get_point
 
@@ -14,7 +15,7 @@ namespace legit
 	//CPLAYERINFOMANAGER -> IPLAYERINFO -> CPLAYERINFO -> ABSORIGIN | ABSANGLES//
 	namespace backtrack
 	{
-		vector<int> points;
+		inline vector<int> points;
 
 		struct cvecint
 		{
@@ -22,19 +23,31 @@ namespace legit
 			int id;
 		};
 
+		inline float get_lerp_time_backtrack()
+		{
+			if (!_cvar) return 0.03f;
+			auto c_interp = _cvar->find_var("cl_interp");
+			auto c_ratio = _cvar->find_var("cl_interp_ratio");
+			auto c_upd = _cvar->find_var("cl_updaterate");
+			float interp = c_interp ? c_interp->m_fValue : 0.015f;
+			float ratio = c_ratio ? c_ratio->m_fValue : 1.0f;
+			float upd = (c_upd && c_upd->m_fValue > 1.0f) ? c_upd->m_fValue : 66.0f;
+			return max(interp, ratio / upd);
+		}
+
 		struct crecord
 		{
-			crecord() { this->valid = false; }
+			crecord() { this->valid = false; this->tick = 0; this->id = -1; this->sim_time = 0.f; this->flags = 0; this->have_matrix = false; }
 
-			crecord(int id, centity* entity, vector<cvecint> points, cvector origin, int tick)
+			crecord(int id, centity* entity, vector<cvecint> points, cvector origin, int tick, matrix3x4_t* matrix = nullptr)
 			{
 				this->origin = origin; // GetAbsOrigin
 				this->velocity = entity->get_velocity(); // GetAbsVelocity
 				this->points = points;
-
 				this->angles = entity->get_angles(); // GetAbsAngles
 
-				if (origin.IsZero() || angles.IsZero())
+				// Không loại record khi angles == (0,0,0) — đó là hướng nhìn hợp lệ
+				if (origin.IsZero())
 				{
 					this->valid = false;
 					return;
@@ -43,13 +56,14 @@ namespace legit
 				this->tick = tick;
 				this->flags = entity->get_flags();
 				this->id = id;
+				this->sim_time = entity->get_simulation_time();
+				this->have_matrix = false;
 
-				this->sim_time = entity->get_simulation_time(); // GetSimulationTime
-
-				if (sets->visuals.enabled && (sets->legit.backtrack.style[0] || 
-					(sets->legit.backtrack.style[1] && sets->visuals.esp_filter[0])) && 
-					entity->get_hitbox_matrix(hitbox_matrix, global::curtime)) 
+				if (matrix)
+				{
+					memcpy(this->hitbox_matrix, matrix, sizeof(this->hitbox_matrix));
 					this->have_matrix = true;
+				}
 
 				this->valid = true;
 			}
@@ -157,10 +171,10 @@ namespace legit
 			bool valid = false;
 		};
 
-		crecord records[64][14];
-		crecord best_record = crecord();
-		float best_fov = 180.f;
-		bool draw = false;
+		inline crecord records[64][14];
+		inline crecord best_record = crecord();
+		inline float best_fov = 180.f;
+		inline bool draw = false;
 
 		inline void clear_player(int id)
 		{
@@ -207,18 +221,24 @@ namespace legit
 			//return best_point;
 		}
 
-		void add(int id, centity* entity, vector<cvecint> p_points, cvector origin)
+		void add(int id, centity* entity, vector<cvecint> p_points, cvector origin, matrix3x4_t* matrix = nullptr)
 		{
 			if (id < 0 || id >= 64 || !global::cmd || sets->legit.backtrack.ticks <= 0) return;
-			int max_t = min(14, sets->legit.backtrack.ticks);
-			crecord new_record(id, entity, p_points, origin, global::cmd->tick_count);
+			if (!_globals || _globals->interval_per_tick <= 0.0f) return;
+			int max_t = max(1, min(14, sets->legit.backtrack.ticks));
+			// Tick ước lượng theo sim_time + lerp (đúng lag compensation) thay vì cmd->tick_count
+			float sim = entity->get_simulation_time();
+			int rec_tick = (int)(0.5f + (sim + get_lerp_time_backtrack()) / _globals->interval_per_tick);
+			crecord new_record(id, entity, p_points, origin, rec_tick, matrix);
 			if (!new_record.valid) return;
-			records[id][global::cmd->tick_count % max_t] = new_record;
+			int slot = rec_tick % 14;
+			if (slot < 0) slot += 14;
+			records[id][slot] = new_record;
 		}
 
 		void start()
 		{
-			if (sets->legit.backtrack.enabled && !cvar(antismac).value)
+			if (sets->legit.backtrack.enabled && !sets->misc.antismac)
 			{
 				misc::set_points(points, sets->legit.backtrack.hitbox);
 				backtrack::best_record.valid = false;
@@ -229,8 +249,9 @@ namespace legit
 		void find(int id, centity* entity, cvector eye_pos, qangle viewangle)
 		{
 			if (id < 0 || id >= 64 || !global::cmd || !global::weapon || sets->legit.backtrack.ticks <= 0) return;
-			int max_t = min(14, sets->legit.backtrack.ticks);
-			for (int tick = 0; tick < max_t; tick++)
+			int max_t = max(1, min(14, sets->legit.backtrack.ticks));
+			// records được ghi theo slot = rec_tick % 14, nên phải quét đủ 14 slot rồi lọc theo ticks
+			for (int tick = 0; tick < 14; tick++)
 			{
 				if (!records[id][tick].valid) continue;
 
@@ -242,7 +263,15 @@ namespace legit
 					continue;
 				}
 
-				if (fabs(entity->get_simulation_time() - record->sim_time) >= 0.2f)
+				// Trừ latency mạng để không loại nhầm record còn hợp lệ theo ping
+				float latency = 0.0f;
+				if (_clientstate && !IsBadReadPtr(_clientstate, 0x14) && _clientstate->m_NetChannel)
+				{
+					INetChannelInfo* ni = (INetChannelInfo*)_clientstate->m_NetChannel;
+					latency = ni->GetLatency(0);
+				}
+				float delta_time = fabsf(entity->get_simulation_time() - record->sim_time) - latency;
+				if (delta_time > 0.0f && time_to_ticks(delta_time) > max_t)
 				{
 					*record = crecord();
 					continue;
@@ -281,7 +310,7 @@ namespace legit
 
 		void loop(int id, centity* entity, matrix3x4_t hitbox_matrix[128])
 		{
-			if (!sets->legit.backtrack.enabled || points.empty() || cvar(antismac).value)
+			if (!sets->legit.backtrack.enabled || points.empty() || sets->misc.antismac)
 				return;
 
 			//auto hitbox = entity->get_hitbox(hitbox_head, hitbox_matrix, global::curtime);
@@ -299,7 +328,7 @@ namespace legit
 
 			const auto origin = entity->get_origin();
 
-			backtrack::add(id, entity, p_points, origin);
+			backtrack::add(id, entity, p_points, origin, hitbox_matrix);
 			backtrack::find(id, entity, eye_pos, viewangle);
 
 			const float new_best_fov = global::weapon->get_weaponid() == weapon_knife ? cvector(global::local->get_origin() - origin).Length2D() : fov;
@@ -313,7 +342,7 @@ namespace legit
 
 		void end()//ïèñüêà
 		{
-			if (!sets->legit.backtrack.enabled || points.empty() || cvar(antismac).value)
+			if (!sets->legit.backtrack.enabled || points.empty() || sets->misc.antismac)
 			{
 				draw = false;
 				return;

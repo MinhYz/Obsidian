@@ -45,17 +45,17 @@
     <LinkIncremental>true</LinkIncremental>
     <OutDir>$(SolutionDir)output\</OutDir>
     <TargetName>obsidian</TargetName>
-    <ExecutablePath>C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Extras;$(ExecutablePath)</ExecutablePath>
-    <IncludePath>$(ProjectDir)imgui;$(ProjectDir)imgui\backends;C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Lib\x86;$(LibraryPath)</LibraryPath>
+    <ExecutablePath>$(DXSDK_DIR)Utilitiesin;$(ExecutablePath)</ExecutablePath>
+    <IncludePath>$(ProjectDir)imgui;$(ProjectDir)imgui\backends;$(DXSDK_DIR)Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(DXSDK_DIR)Lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <OutDir>$(SolutionDir)output\</OutDir>
     <TargetName>obsidian</TargetName>
-    <ExecutablePath>C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Extras;$(ExecutablePath)</ExecutablePath>
-    <IncludePath>$(ProjectDir)imgui;$(ProjectDir)imgui\backends;C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Include;$(IncludePath)</IncludePath>
-    <LibraryPath>C:\Program Files (x86)\Microsoft DirectX SDK (June 2010)\Lib\x86;$(LibraryPath)</LibraryPath>
+    <ExecutablePath>$(DXSDK_DIR)Utilitiesin;$(ExecutablePath)</ExecutablePath>
+    <IncludePath>$(ProjectDir)imgui;$(ProjectDir)imgui\backends;$(DXSDK_DIR)Include;$(IncludePath)</IncludePath>
+    <LibraryPath>$(DXSDK_DIR)Lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -100,7 +100,7 @@
     <ClCompile Include="imgui\imgui_draw.cpp" />
     <ClCompile Include="imgui\imgui_widgets.cpp" />
     <ClCompile Include="imgui\imgui_tables.cpp" />
-    <ClCompile Include="imgui\imgui_demo.cpp" />
+    <ClCompile Include="imgui\imgui_demo.cpp" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" />
     <ClCompile Include="imgui\backends\imgui_impl_win32.cpp" />
     <ClCompile Include="imgui\backends\imgui_impl_dx9.cpp" />
   </ItemGroup>

@@ -10,11 +10,15 @@ namespace memory
 #ifdef _WIN32
 	inline dword pattern(std::string moduleName, std::string pattern)
 	{
+		if (pattern.empty()) return 0;
 		const char* pat = pattern.c_str();
 		DWORD firstMatch = 0;
-		DWORD rangeStart = (DWORD)GetModuleHandleA(moduleName.c_str());
-		MODULEINFO miModInfo;
-		GetModuleInformation(GetCurrentProcess(), (HMODULE)rangeStart, &miModInfo, sizeof(MODULEINFO));
+		HMODULE hModule = GetModuleHandleA(moduleName.c_str());
+		if (!hModule) return 0;
+		DWORD rangeStart = (DWORD)hModule;
+		MODULEINFO miModInfo = {};
+		if (!GetModuleInformation(GetCurrentProcess(), hModule, &miModInfo, sizeof(MODULEINFO)) || miModInfo.SizeOfImage == 0)
+			return 0;
 		DWORD rangeEnd = rangeStart + miModInfo.SizeOfImage;
 		for (DWORD pCur = rangeStart; pCur < rangeEnd; pCur++)
 		{
@@ -47,7 +51,9 @@ namespace memory
 	T* pinterface(std::string strModule, std::string strInterface)
 	{
 		typedef T* (*CreateInterfaceFn)(const char* szName, int iReturn);
-		CreateInterfaceFn CreateInterface = (CreateInterfaceFn)GetProcAddress(GetModuleHandleA(strModule.c_str()), "CreateInterface");
+		HMODULE hModule = GetModuleHandleA(strModule.c_str());
+		if (!hModule) return nullptr;
+		CreateInterfaceFn CreateInterface = (CreateInterfaceFn)GetProcAddress(hModule, "CreateInterface");
 		return CreateInterface ? CreateInterface(strInterface.c_str(), 0) : nullptr;
 	}
 #else
@@ -61,11 +67,18 @@ namespace memory
 	public:
 		vthook()
 		{
-			memset(this, 0, sizeof(vthook));
+			class_base = nullptr;
+			newvt = nullptr;
+			oldvt = nullptr;
+			vtsize = 0;
 		}
 
 		vthook(DWORD** ppdwClassBase)
 		{
+			class_base = nullptr;
+			newvt = nullptr;
+			oldvt = nullptr;
+			vtsize = 0;
 			initialize(ppdwClassBase);
 		}
 
@@ -79,22 +92,38 @@ namespace memory
 			}
 		}
 
+		// Bỏ hook mà không ghi lại vtable vào object (dùng khi object đã bị destroy)
+		void abandon()
+		{
+			class_base = nullptr;
+			oldvt = nullptr;
+			vtsize = 0;
+		}
+
 		bool initialize(DWORD** pp_class_base)
 		{
 			if (!pp_class_base || !*pp_class_base) return false;
-			class_base = pp_class_base;
+			if (newvt)
+			{
+				delete[] newvt;
+				newvt = nullptr;
+			}
+			class_base = nullptr;
 			oldvt = *pp_class_base;
 			vtsize = get_vt_count(*pp_class_base);
 			if (vtsize == 0) return false;
-			newvt = new DWORD[vtsize];
-			memcpy(newvt, oldvt, sizeof(DWORD) * vtsize);
-			*pp_class_base = newvt;
+			// Lưu lại con trỏ RTTI (oldvt[-1]) để dynamic_cast không crash
+			newvt = new DWORD[vtsize + 1];
+			newvt[0] = oldvt[-1];
+			memcpy(&newvt[1], oldvt, sizeof(DWORD) * vtsize);
+			class_base = pp_class_base;
+			*pp_class_base = &newvt[1];
 			return true;
 		}
 
 		void unhook()
 		{
-			if (class_base)
+			if (class_base && oldvt && newvt)
 			{
 				*class_base = oldvt;
 			}
@@ -102,9 +131,9 @@ namespace memory
 
 		void rehook()
 		{
-			if (class_base)
+			if (class_base && oldvt && newvt)
 			{
-				*class_base = newvt;
+				*class_base = &newvt[1];
 			}
 		}
 
@@ -131,7 +160,7 @@ namespace memory
 		{
 			if (newvt && oldvt && iIndex < vtsize)
 			{
-				newvt[iIndex] = dwNewFunc;
+				newvt[iIndex + 1] = dwNewFunc;
 				return oldvt[iIndex];
 			}
 			return 0;

@@ -564,16 +564,19 @@ namespace rage
 				};
 				int max_bt = max(1, min(legit::backtrack::kMaxTicks, sets->legit.backtrack.ticks));
 				int cur_tick = global::cmd ? global::cmd->tick_count : 0;
-				for (int ti = 0; ti < legit::backtrack::kMaxTicks; ti++)
 				{
-					const legit::backtrack::crecord& rec = legit::backtrack::records[i][ti];
-					if (!rec.valid || rec.points.empty()) continue;
-					if (abs(cur_tick - rec.tick) > max_bt + 1) continue;
-					for (const auto& rp : rec.points)
+					std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
+					for (int ti = 0; ti < legit::backtrack::kMaxTicks; ti++)
 					{
-						if (rp.vector.IsZero()) continue;
-						int hg2 = hb_to_hg(rp.id);
-						candidates.push_back({ rp.vector, hg2, 100.0f, rec.tick });
+						const legit::backtrack::crecord& rec = legit::backtrack::records[i][ti];
+						if (!rec.valid || rec.points.empty()) continue;
+						if (abs(cur_tick - rec.tick) > max_bt + 1) continue;
+						for (const auto& rp : rec.points)
+						{
+							if (rp.vector.IsZero()) continue;
+							int hg2 = hb_to_hg(rp.id);
+							candidates.push_back({ rp.vector, hg2, 100.0f, rec.tick });
+						}
 					}
 				}
 			}

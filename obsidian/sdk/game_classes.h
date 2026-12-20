@@ -42,6 +42,13 @@ public:
 	{
 		int id = 0;
 		if (!this || IsBadReadPtr(this, 0x10)) return id;
+		{
+			if (IsBadReadPtr((void*)((DWORD)this + 0x8), sizeof(void*))) return id;
+			void* netvt = *(void**)((DWORD)this + 0x8);
+			if (!netvt || IsBadReadPtr(netvt, 0x28)) return id;
+			// vtable[9] = offset 0x24: phải là con trỏ hàm non-null
+			if (!*(void**)((DWORD)netvt + 0x24)) return id;
+		}
 #ifdef _MSC_VER
 		PVOID entity = (PVOID)this;
 
@@ -461,15 +468,24 @@ public:
 
 	PVOID get_collision_property() // C_BaseEntity vtable idx 3 trả ecx+0x19C (verified)
 	{
+		if (!this) return nullptr;
 		return (PVOID)((DWORD)this + 0x19c);
 	}
 
-	iclientnetworkable* get_clientnetworkable() { return (iclientnetworkable*)((dword)this + 0x8); }
+	iclientnetworkable* get_clientnetworkable() { return this ? (iclientnetworkable*)((dword)this + 0x8) : nullptr; }
 
-	iclientrenderable* get_clientrenderable() { return (iclientrenderable*)((dword)this + 0x4); }
+	iclientrenderable* get_clientrenderable() { return this ? (iclientrenderable*)((dword)this + 0x4) : nullptr; }
 
 	void get_render_bounds(Vector& vMins, Vector& vMaxs) // (c) iwebz kolo
 	{
+		if (!this || IsBadReadPtr(this, 0x10)) return;
+		{
+			if (IsBadReadPtr((void*)((DWORD)this + 0x4), sizeof(void*))) return;
+			void* rendvt = *(void**)((DWORD)this + 0x4);
+			if (!rendvt || IsBadReadPtr(rendvt, 0x54)) return;
+			// vtable slot +0x50 phải là con trỏ hàm non-null
+			if (!*(void**)((DWORD)rendvt + 0x50)) return;
+		}
 #ifdef _MSC_VER
 		PVOID pEnt = (PVOID)this;
 
@@ -643,13 +659,13 @@ public:
 
 	float get_flash_duration()
 	{
-		if (!offsets::flash_duration) return 0.0f;
+		if (!this || !offsets::flash_duration || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::flash_duration);
 	}
 
 	float get_flash_alpha()
 	{
-		if (!offsets::flash_max_alpha) return 0.0f;
+		if (!this || !offsets::flash_max_alpha || IsBadReadPtr(this, 0x10)) return 0.0f;
 		return *(float*)((dword)this + offsets::flash_max_alpha);
 	}
 };
@@ -676,24 +692,24 @@ public:
 
 	bool is_silenced()
 	{
-		if (!this) return false;
+		if (!this || IsBadReadPtr(this, 0x10)) return false;
 		
-		if (this->get_weaponid() == weapon_usp) return *(bool*)((dword)this + offsets::usp_silencer);
-		else if (this->get_weaponid() == weapon_m4a1) return *(bool*)((dword)this + offsets::m4a1_silencer);
+		if (this->get_weaponid() == weapon_usp && offsets::usp_silencer) return *(bool*)((dword)this + offsets::usp_silencer);
+		else if (this->get_weaponid() == weapon_m4a1 && offsets::m4a1_silencer) return *(bool*)((dword)this + offsets::m4a1_silencer);
 
 		return false;
 	}
 
 	float next_primary_attack()
 	{
-		if (!this || this->get_weaponid() == weapon_none) return (float)INT_MAX;
+		if (!this || !offsets::next_prim_attack || this->get_weaponid() == weapon_none) return (float)INT_MAX;
 
 		return *(float*)((dword)this + offsets::next_prim_attack);
 	}
 
 	float next_secondary_attack()
 	{
-		if (!this || this->get_weaponid() == weapon_none) return (float)INT_MAX;
+		if (!this || !offsets::next_sec_attack || this->get_weaponid() == weapon_none) return (float)INT_MAX;
 
 		return *(float*)((dword)this + offsets::next_sec_attack);
 	}
@@ -773,7 +789,7 @@ public:
 
 	int get_clip1()
 	{
-		if (!this || this->get_weaponid() == weapon_none) return -1;
+		if (!this || !offsets::clip1 || this->get_weaponid() == weapon_none) return -1;
 
 		return *(int*)((dword)this + offsets::clip1);
 	}
@@ -1273,6 +1289,50 @@ class ifile_system;
 class key_values
 {
 public:
+	// Dùng allocator của engine (vstdlib!KeyValuesSystem->AllocKeyValuesMemory) để khớp heap khi engine free
+	static void* alloc_keyvalue(size_t size)
+	{
+		typedef void*(__cdecl* kvsfn_t)();
+		static kvsfn_t fn = (kvsfn_t)GetProcAddress(GetModuleHandleA("vstdlib.dll"), "KeyValuesSystem");
+		if (fn)
+		{
+			void** ks = (void**)fn();
+			if (ks)
+			{
+				void** vt = *(void***)ks;
+				if (vt && vt[1])
+				{
+					typedef void*(__thiscall* allocfn_t)(void*, int);
+					void* p = ((allocfn_t)vt[1])(ks, (int)size);
+					if (p) { memset(p, 0, size); return p; }
+				}
+			}
+		}
+		return calloc(1, size);
+	}
+
+	static void free_keyvalue(void* p)
+	{
+		if (!p) return;
+		typedef void*(__cdecl* kvsfn_t)();
+		static kvsfn_t fn = (kvsfn_t)GetProcAddress(GetModuleHandleA("vstdlib.dll"), "KeyValuesSystem");
+		if (fn)
+		{
+			void** ks = (void**)fn();
+			if (ks)
+			{
+				void** vt = *(void***)ks;
+				if (vt && vt[2])
+				{
+					typedef void(__thiscall* freefn_t)(void*, void*);
+					((freefn_t)vt[2])(ks, p);
+					return;
+				}
+			}
+		}
+		free(p);
+	}
+
 	static key_values* singleton()
 	{
 		static key_values* instance = new key_values;
@@ -1281,23 +1341,24 @@ public:
 
 	bool load_from_buffer(key_value* key_valuez, char const* resource_name, const char* buffer, ifile_system* file_system = nullptr, const char* path_id = NULL)
 	{
-		using originalfn = int(__thiscall*)(key_value*, char const*, const char*, ifile_system*, const char*);
-		uint64_t signature = memory::pattern("engine.dll", "55 8B EC 83 EC 38 53 8B 5D 0C");
-
-		static originalfn load_from_the_buffer = (originalfn)signature;
+		if (!key_valuez || !resource_name || !buffer) return false;
+		using originalfn = int(__thiscall*)(key_value*, const char*, const char*, ifile_system*, const char*);
+		static originalfn load_from_the_buffer = (originalfn)memory::pattern("engine.dll", "55 8B EC 83 EC 38 53 8B 5D 0C"); // scan 1 lần duy nhất
 		if (!load_from_the_buffer) return false;
 		return load_from_the_buffer(key_valuez, resource_name, buffer, file_system, path_id);
 	}
 
 	key_value* initialize(key_value* key_valuez, char* name)
 	{
+		if (!key_valuez || !name) return nullptr;
 		using originalfn = key_value * (__thiscall*)(key_value*, char*);
-
-		uint64_t signature = memory::pattern("engine.dll", "FF 15 ? ? ? ? 83 C4 08 89 06 8B C6");
-		if (!signature) return key_valuez;
-		signature -= 0x42; static originalfn initialize = (originalfn)signature;
-		if (!initialize) return key_valuez;
-
+		static originalfn initialize = []() -> originalfn
+		{
+			uint64_t signature = memory::pattern("engine.dll", "FF 15 ? ? ? ? 83 C4 08 89 06 8B C6");
+			if (!signature) return nullptr;
+			return (originalfn)(signature - 0x42);
+		}();
+		if (!initialize) return nullptr;
 		return initialize(key_valuez, name);
 	}
 };

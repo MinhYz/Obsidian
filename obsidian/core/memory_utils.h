@@ -119,9 +119,18 @@ namespace memory
 			oldvt = *pp_class_base;
 			vtsize = get_vt_count(*pp_class_base);
 			if (vtsize == 0) return false;
-			// Lưu lại con trỏ RTTI (oldvt[-1]) để dynamic_cast không crash
+			// Chỉ đọc oldvt[-1] (RTTI) nếu trang trước đó đọc được (COM vtable có thể không có RTTI)
+			DWORD rtti = 0;
+#ifdef _WIN32
+			{
+				MEMORY_BASIC_INFORMATION mr = {};
+				if (VirtualQuery((LPCVOID)&oldvt[-1], &mr, sizeof(mr)) && mr.State == MEM_COMMIT &&
+					!(mr.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+					rtti = oldvt[-1];
+			}
+#endif
 			newvt = new DWORD[vtsize + 1];
-			newvt[0] = oldvt[-1];
+			newvt[0] = rtti;
 			memcpy(&newvt[1], oldvt, sizeof(DWORD) * vtsize);
 			class_base = pp_class_base;
 			*pp_class_base = &newvt[1];
@@ -178,16 +187,22 @@ namespace memory
 		{
 			DWORD dwIndex = 0;
 #ifdef _WIN32
-			if (!vmt || IsBadReadPtr(vmt, sizeof(DWORD))) return 0;
-
-			for (dwIndex = 0; vmt[dwIndex]; dwIndex++)
+			if (!vmt) return 0;
+			for (dwIndex = 0; dwIndex < 8192; dwIndex++)
 			{
-				MEMORY_BASIC_INFORMATION mbi;
-				if (!VirtualQuery((LPCVOID)vmt[dwIndex], &mbi, sizeof(mbi)) ||
-					!(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
-				{
+				// Kiểm tra chính slot vtable đọc được (tránh AV ở biên trang)
+				const DWORD* slot = &vmt[dwIndex];
+				MEMORY_BASIC_INFORMATION ms = {};
+				if (!VirtualQuery((LPCVOID)slot, &ms, sizeof(ms)) || ms.State != MEM_COMMIT ||
+					(ms.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(ms.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
 					break;
-				}
+				DWORD fn = *slot;
+				if (!fn) break;
+				MEMORY_BASIC_INFORMATION mbi = {};
+				if (!VirtualQuery((LPCVOID)fn, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+					(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+					!(mbi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)))
+					break;
 			}
 #endif
 			return dwIndex;

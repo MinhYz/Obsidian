@@ -57,15 +57,15 @@ public:
 		{
 			this->type = type;
 		}
-		else if (str(name).substr(0, 3) == "fl_")
+		else if (str(this->name).substr(0, 3) == "fl_")
 		{
 			this->type = cvar_float;
 		}
-		else if (str(name).substr(0, 4) == "int_")
+		else if (str(this->name).substr(0, 4) == "int_")
 		{
 			this->type = cvar_int;
 		}
-		else if (str(name).substr(0, 2) == "b_")
+		else if (str(this->name).substr(0, 2) == "b_")
 		{
 			this->type = cvar_bool;
 			this->min = 0.f;

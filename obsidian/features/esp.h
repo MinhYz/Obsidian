@@ -5,6 +5,7 @@
 #include "../sdk/game_classes.h"
 #include "../hooks/events.h"
 #include "misc.h"
+#include "backtrack.h"
 #include "../core/settings.h"
 #include "../hooks/surface_draw.h"
 #include "../hooks/d3d_render.h"
@@ -552,16 +553,17 @@ namespace esp
 		cvector crest_r = base + rotate_yaw_offset(size * 1.4f, 0.0f, size * 0.5f, yaw_deg);
 		cvector crest_top = base + rotate_yaw_offset(0.0f, 0.0f, size * 1.9f, yaw_deg);
 		cvector s_base, s_l, s_r, s_top;
-		if (w2s(base, s_base))
+		bool vb = w2s(base, s_base);
+		bool vl = vb && w2s(crest_l, s_l);
+		bool vr = vb && w2s(crest_r, s_r);
+		bool vt = vl && vr && w2s(crest_top, s_top);
+		if (vb && vl) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_l.x, (int)s_l.y, col);
+		if (vb && vr) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_r.x, (int)s_r.y, col);
+		if (vt)
 		{
-			if (w2s(crest_l, s_l)) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_l.x, (int)s_l.y, col);
-			if (w2s(crest_r, s_r)) surf::prim::line((int)s_base.x, (int)s_base.y, (int)s_r.x, (int)s_r.y, col);
-			if (w2s(crest_top, s_top))
-			{
-				surf::prim::line((int)s_l.x, (int)s_l.y, (int)s_top.x, (int)s_top.y, col);
-				surf::prim::line((int)s_r.x, (int)s_r.y, (int)s_top.x, (int)s_top.y, col);
-				surf::prim::filled_box((int)s_top.x - 2, (int)s_top.y - 2, (int)s_top.x + 3, (int)s_top.y + 3, color(255, 255, 255, col.a));
-			}
+			surf::prim::line((int)s_l.x, (int)s_l.y, (int)s_top.x, (int)s_top.y, col);
+			surf::prim::line((int)s_r.x, (int)s_r.y, (int)s_top.x, (int)s_top.y, col);
+			surf::prim::filled_box((int)s_top.x - 2, (int)s_top.y - 2, (int)s_top.x + 3, (int)s_top.y + 3, color(255, 255, 255, col.a));
 		}
 	}
 
@@ -1028,7 +1030,15 @@ namespace esp
 			surf::font::draw(surf::font::esp, w - 12, 10, ccol, DT_RIGHT | DT_TOP, "CHOKE %d/14%s", ch, sets->misc.fake_duck ? " | FD" : "");
 			if (sets->misc.fakelag_smart || sets->misc.fakelag_peek_only)
 			{
-				bool seen = misc::enemy_sees_local();
+				// Cache 0.15s để không chạy tối đa 64 TraceRay mỗi frame trong PaintTraverse
+				static bool cached_seen = false;
+				static float cached_at = -10.0f;
+				if (global::realtime - cached_at > 0.15f || global::realtime < cached_at)
+				{
+					cached_seen = misc::enemy_sees_local();
+					cached_at = global::realtime;
+				}
+				bool seen = cached_seen;
 				surf::font::draw(surf::font::esp, w - 12, 28, seen ? color(255, 200, 80) : color(100, 160, 220), DT_RIGHT | DT_TOP, seen ? "SMART LAG: EXPOSED" : "SMART LAG: HIDDEN");
 			}
 		}
@@ -1179,7 +1189,7 @@ namespace esp
 			if (!networkable) continue;
 
 			dormant = networkable->is_dormant();
-			if ((!sets->visuals.fade || id >= 64) && dormant) continue;
+			if ((!sets->visuals.fade || id >= 65) && dormant) continue;
 
 			client_class = networkable->get_clientclass();
 			if (!client_class) continue;
@@ -1188,7 +1198,7 @@ namespace esp
 			name = client_class->name;
 			if (!name) continue;
 
-			int alpha_idx = (id >= 0 && id < 64) ? id : 64;
+			int alpha_idx = (id >= 0 && id < 65) ? id : 64;
 			int ccs_id = get_ccsplayer_class_id();
 			int sc4_id = get_plantedc4_class_id();
 			if (ccs_id != CCSPlayer && class_id == ccs_id) class_id = CCSPlayer;
@@ -1204,7 +1214,7 @@ namespace esp
 					continue;
 			}
 
-			if ((class_id == CPlantedC4 && (!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer && !sets->visuals.item_light_beams)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate))))
+			if ((class_id == CPlantedC4 && (!sets->visuals.esp_filter[4] && !sets->visuals.bomb_timer && !sets->visuals.item_light_beams)) || (class_id == CCSPlayer && ((!sets->visuals.esp_filter[0] && !sets->visuals.head_accessory && !sets->visuals.energy_wings && !sets->visuals.magic_circle && !sets->visuals.skeleton && !sets->visuals.offscreen_esp) || !entity->valid() || (!sets->visuals.friends && id != global::local_id && is_teammate))))
 			{
 				alpha[alpha_idx] = 0;
 				continue;
@@ -1216,14 +1226,16 @@ namespace esp
 			{
 				bool has_matrix = entity->get_hitbox_matrix(matrix, global::curtime);
 				bool visible = has_matrix && box.visible(entity, matrix);
-				alpha[alpha_idx] = sets->visuals.fade ? interpolate<int>(alpha[alpha_idx], ((!sets->visuals.esp_check[0] && !visible) || dormant) ? 0 : 255, 7) : 255;
-				if (sets->visuals.fade && global::local && global::local->valid())
+				// Fade theo khoảng cách: nhân vào TARGET trước khi nội suy, không ghi đè alpha tích lũy
+				// (trước đây (a + 7) * 0.5 hội tụ về ~7/255 -> gần như tàng hình).
+				int target_alpha = ((!sets->visuals.esp_check[0] && !visible) || dormant) ? 0 : 255;
+				if (sets->visuals.fade && global::local && global::local->valid() && target_alpha > 0)
 				{
-					// Mờ dần theo khoảng cách thật (xa hơn -> alpha thấp hơn), tối thiểu 20%
 					float dist_fade = (entity->get_origin() - global::local->get_origin()).Length();
 					float mul = max(0.2f, min(1.0f, 1.0f - dist_fade / 4000.0f));
-					alpha[alpha_idx] = (short)(alpha[alpha_idx] * mul);
+					target_alpha = (int)(target_alpha * mul);
 				}
+				alpha[alpha_idx] = sets->visuals.fade ? interpolate<int>(alpha[alpha_idx], target_alpha, 7) : 255;
 				if (alpha[alpha_idx] == 0 && dormant && id != global::local_id) continue;
 				if (!sets->visuals.esp_check[0] && !visible && (!sets->visuals.fade || alpha[alpha_idx] == 0) && id != global::local_id) continue;
 				
@@ -1361,7 +1373,15 @@ namespace esp
 							_engine->get_viewangles(ang);
 						}
 						cvector pos = entity->get_abs_origin();
-						draw_3d_energy_wings(pos, ang, sets->visuals.energy_wings_color, sets->visuals.energy_wings_size);
+						color wcol = sets->visuals.energy_wings_color;
+						switch (sets->visuals.wings_style)
+						{
+						case 1: wcol = color(235, 240, 255, wcol.a); break; // Angel Feathers
+						case 2: wcol = color(0, 220, 255, wcol.a); break;   // Cyber Mecha
+						case 3: wcol = color(255, 120, 220, wcol.a); break; // Butterfly
+						default: break;
+						}
+						draw_3d_energy_wings(pos, ang, wcol, sets->visuals.energy_wings_size);
 					}
 				}
 
@@ -1372,7 +1392,15 @@ namespace esp
 					if (allow_acc)
 					{
 						cvector pos = entity->get_abs_origin();
-						draw_3d_magic_circle(pos, sets->visuals.magic_circle_color, sets->visuals.magic_circle_size);
+						color ccol = sets->visuals.magic_circle_color;
+						switch (sets->visuals.circle_style)
+						{
+						case 1: ccol = color(255, 80, 80, ccol.a); break;   // Pentagram Seal
+						case 2: ccol = color(0, 255, 180, ccol.a); break;   // Cyber Tech
+						case 3: ccol = color(255, 205, 70, ccol.a); break;  // Celestial Lotus
+						default: break;
+						}
+						draw_3d_magic_circle(pos, ccol, sets->visuals.magic_circle_size);
 					}
 				}
 
@@ -1440,9 +1468,44 @@ namespace esp
 
 				if (sets->visuals.esp_show[1])
 				{
-					surf::prim::bordered_box(box.left - 1, box.top - 1, box.right + 1, box.bottom + 1, color::outline().with_alpha(alpha[alpha_idx]));
-					surf::prim::bordered_box(box.left, box.top, box.right, box.bottom, p_color.with_alpha(alpha[alpha_idx]));
-					surf::prim::bordered_box(box.left + 1, box.top + 1, box.right - 1, box.bottom - 1, color::outline().with_alpha(alpha[alpha_idx]));
+					const int bstyle = sets->visuals.esp_box_style;
+					const color bcol = p_color.with_alpha(alpha[alpha_idx]);
+					const color ocol = color::outline().with_alpha(alpha[alpha_idx]);
+					if (sets->visuals.esp_box_fill)
+					{
+						color fcol = p_color.with_alpha(alpha[alpha_idx] / (bstyle == 3 ? 5 : 7));
+						surf::prim::filled_box(box.left, box.top, box.right, box.bottom, fcol);
+					}
+					if (bstyle == 1) // Corner brackets
+					{
+						const int cl = max(4, min(12, box.width / 4)), ct = max(4, min(12, box.height / 6));
+						surf::prim::line(box.left, box.top, box.left + cl, box.top, bcol);
+						surf::prim::line(box.left, box.top, box.left, box.top + ct, bcol);
+						surf::prim::line(box.right - cl, box.top, box.right, box.top, bcol);
+						surf::prim::line(box.right, box.top, box.right, box.top + ct, bcol);
+						surf::prim::line(box.left, box.bottom - ct, box.left, box.bottom, bcol);
+						surf::prim::line(box.left, box.bottom, box.left + cl, box.bottom, bcol);
+						surf::prim::line(box.right, box.bottom - ct, box.right, box.bottom, bcol);
+						surf::prim::line(box.right - cl, box.bottom, box.right, box.bottom, bcol);
+					}
+					else if (bstyle == 2) // 3D box (cheap offset shadow frame)
+					{
+						const int off = max(3, min(8, box.width / 6));
+						surf::prim::bordered_box(box.left, box.top, box.right, box.bottom, bcol);
+						surf::prim::line(box.left, box.top, box.left - off, box.top - off, ocol);
+						surf::prim::line(box.right, box.top, box.right - off, box.top - off, ocol);
+						surf::prim::line(box.left, box.bottom, box.left - off, box.bottom - off, ocol);
+						surf::prim::line(box.right, box.bottom, box.right - off, box.bottom - off, ocol);
+						surf::prim::line(box.left - off, box.top - off, box.right - off, box.top - off, ocol);
+						surf::prim::line(box.right - off, box.top - off, box.right - off, box.bottom - off, ocol);
+					}
+					else // 0 Neverlose / 3 Glass
+					{
+						surf::prim::bordered_box(box.left - 1, box.top - 1, box.right + 1, box.bottom + 1, ocol);
+						surf::prim::bordered_box(box.left, box.top, box.right, box.bottom, bcol);
+						if (bstyle == 3) surf::prim::bordered_box(box.left + 1, box.top + 1, box.right - 1, box.bottom - 1, color(255, 255, 255, alpha[alpha_idx] / 3));
+						else surf::prim::bordered_box(box.left + 1, box.top + 1, box.right - 1, box.bottom - 1, ocol);
+					}
 				}
 
 				int hp_val = entity->get_hp();
@@ -1497,6 +1560,15 @@ namespace esp
 						if (sets->visuals.esp_show[2])
 						{
 							std::string wname = weapon->get_name();
+							if (sets->visuals.esp_wpn_icon)
+							{
+								// Icon nhỏ "W" trước tên vũ khí (Neverlose Weapon Icon option)
+								int ix = box.right + 4, iy = box.top - 2;
+								if (sets->visuals.weapon_pos == 0) { ix = box.centerx - 36; iy = box.top - 16; }
+								surf::prim::filled_box(ix, iy, ix + 9, iy + 9, color(30, 35, 45, alpha[alpha_idx]));
+								surf::prim::bordered_box(ix, iy, ix + 9, iy + 9, color(255, 255, 255, alpha[alpha_idx]));
+								surf::font::draw(surf::font::esp, ix + 4, iy + 4, color(255, 255, 255, alpha[alpha_idx]), DT_CENTER | DT_VCENTER, "W");
+							}
 							if (sets->visuals.weapon_pos == 0)
 								surf::font::draw(surf::font::esp, box.centerx, box.top - 16, color::ptext().with_alpha(alpha[alpha_idx]), DT_CENTER | DT_BOTTOM, "%s", wname.c_str());
 							else if (sets->visuals.weapon_pos == 2)
@@ -1517,7 +1589,7 @@ namespace esp
 				{
 					if (ap_val > 0)
 					{
-						bool has_helmet = offsets::helmet && !IsBadReadPtr(entity, 0x10) && *(bool*)((DWORD)entity + offsets::helmet);
+						bool has_helmet = offsets::helmet && !IsBadReadPtr((void*)((DWORD)entity + offsets::helmet), sizeof(bool)) && *(bool*)((DWORD)entity + offsets::helmet);
 						surf::font::draw(surf::font::esp, flag_x, flag_y, color(0, 200, 255).with_alpha(alpha[alpha_idx]), NULL, has_helmet ? "HK" : "K");
 						flag_y += 11;
 					}
@@ -1572,14 +1644,14 @@ namespace esp
 					flag_y += 11;
 				}
 
-				int money = *(int*)((DWORD)entity + offsets::account);
+				int money = (offsets::account && !IsBadReadPtr((void*)((DWORD)entity + offsets::account), sizeof(int))) ? *(int*)((DWORD)entity + offsets::account) : 0;
 				if (money > 0)
 				{
 					surf::font::draw(surf::font::esp, flag_x, flag_y, color(120, 220, 80).with_alpha(alpha[alpha_idx]), NULL, "$%d", money);
 					flag_y += 11;
 				}
 
-				if (sets->visuals.hvh_indicators && id >= 0 && id < 64)
+				if (sets->visuals.hvh_indicators && id >= 0 && id < 65)
 				{
 					const resolver::state_t& rst = resolver::states[id];
 					if (rst.aa_detected)
@@ -1595,10 +1667,11 @@ namespace esp
 					}
 					if (sets->legit.backtrack.show_hud && sets->legit.backtrack.enabled && sets->legit.backtrack.ticks > 0)
 					{
+						std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
 						int best_age = 999;
 						for (int ti = 0; ti < legit::backtrack::kMaxTicks; ti++)
 						{
-							const crecord& rec = records[id][ti];
+							const legit::backtrack::crecord& rec = legit::backtrack::records[id][ti];
 							if (!rec.valid) continue;
 							int age = abs(global::cmd ? (global::cmd->tick_count - rec.tick) : 0);
 							if (age < best_age) best_age = age;
@@ -1611,7 +1684,7 @@ namespace esp
 					}
 				}
 
-				if (sets->visuals.hvh_resolver_arrow && sets->rage.resolver_arrow && sets->rage.resolver_mode != 0 && id >= 0 && id < 64)
+				if (sets->visuals.hvh_resolver_arrow && sets->rage.resolver_arrow && sets->rage.resolver_mode != 0 && id >= 0 && id < 65)
 				{
 					const resolver::state_t& rst = resolver::states[id];
 					if (rst.aa_detected || fabsf(rst.resolved_delta) > 0.5f)
@@ -1636,14 +1709,15 @@ namespace esp
 
 				if (legit::backtrack::draw && sets->legit.backtrack.style[1])
 				{
+					std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
 					cvector screen(0, 0, 0);
 
-					if (sets->legit.backtrack.style[3] && global::cmd && id >= 0 && id < 64 && sets->legit.backtrack.ticks > 0)
+					if (sets->legit.backtrack.style[3] && global::cmd && id >= 0 && id < 65 && sets->legit.backtrack.ticks > 0)
 					{
 						int ticks_c = max(1, min(legit::backtrack::kMaxTicks, sets->legit.backtrack.ticks));
 						int slot = ((global::cmd->tick_count % legit::backtrack::kMaxTicks) - ticks_c + 1) % legit::backtrack::kMaxTicks;
 						if (slot < 0) slot += legit::backtrack::kMaxTicks;
-						crecord record = records[id][slot];
+						legit::backtrack::crecord record = legit::backtrack::records[id][slot];
 						if (record.is_valid(entity) && record.have_matrix && record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, record.hitbox_matrix), screen))
 						{
 							surf::prim::filled_box((int)screen.x - 3, (int)screen.y - 3, (int)screen.x + 3, (int)screen.y + 3, color::outline().with_alpha(alpha[alpha_idx]));
@@ -1651,9 +1725,9 @@ namespace esp
 						}
 					}
 
-					if (sets->legit.backtrack.style[2] && global::cmd && best_record.id == id)
+					if (sets->legit.backtrack.style[2] && global::cmd && legit::backtrack::best_record.id == id)
 					{
-						if (best_record.is_valid(entity) && best_record.have_matrix && best_record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, best_record.hitbox_matrix), screen))
+						if (legit::backtrack::best_record.is_valid(entity) && legit::backtrack::best_record.have_matrix && legit::backtrack::best_record.hitbox_matrix && w2s(entity->get_hitbox(hitbox_head, legit::backtrack::best_record.hitbox_matrix), screen))
 						{
 							surf::prim::filled_box((int)screen.x - 3, (int)screen.y - 3, (int)screen.x + 3, (int)screen.y + 3, color::outline().with_alpha(alpha[alpha_idx]));
 							surf::prim::filled_box((int)screen.x - 2, (int)screen.y - 2, (int)screen.x + 2, (int)screen.y + 2, color(30, 255, 30, alpha[alpha_idx]));

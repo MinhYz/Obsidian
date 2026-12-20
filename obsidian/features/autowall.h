@@ -126,7 +126,7 @@ namespace rage
 
 			trace_t trace = {};
 			ctracefilternoplayer filter;
-			itracefilter* pTraceFilter = (itracefilter*)&filter;
+			itracefilter* pTraceFilter = &filter;
 			// Filter riêng cho ClipTraceToPlayers: phải cho phép hit player (khác local)
 			itracefilter clipFilter;
 			clipFilter.skip = global::local;
@@ -256,7 +256,8 @@ namespace rage
 		{
 			float min_dmg = sets->rage.min_damage_autowall > 0.0f ? sets->rage.min_damage_autowall : 1.0f;
 			float dmg = get_damage(wiWeaponInfo, vStart, vEnd, pTarget, hitgroup, weaponid);
-			if (pTarget && dmg >= (float)pTarget->get_hp()) return true;
+			if (dmg <= 0.0f) return false;
+			if (pTarget && pTarget->get_hp() > 0 && dmg >= (float)pTarget->get_hp()) return true;
 			return dmg >= min_dmg;
 		}
 

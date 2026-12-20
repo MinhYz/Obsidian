@@ -131,7 +131,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
 		Menu::font_skeet_icons = load_font("AstriumTabs.ttf", 22.0f, &skeet_cfg, skeet_ranges);
 		if (!Menu::font_skeet_icons)
+		{
+			skeet_cfg.FontDataOwnedByAtlas = false; // dữ liệu static .rdata: ImGui không được free
 			Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f, &skeet_cfg, skeet_ranges);
+		}
 	}
 	Menu::current_layout = Menu::LAYOUT_NEVERLOSE_V4;
 	Menu::current_theme = Menu::THEME_NEVERLOSE_V4;
@@ -196,8 +199,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 		ImGui_ImplWin32_NewFrame();
 		ImGui::NewFrame();
 
-		// Render Menu UI
+		// Render Menu UI (và Keybinds HUD kể cả khi menu đóng)
 		Menu::Render();
+		if (!Menu::show_menu) Menu::RenderKeybindsHud();
 
 		// End Frame & Render DirectX 9 Scene
 		ImGui::EndFrame();

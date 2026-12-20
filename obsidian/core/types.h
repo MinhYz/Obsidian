@@ -1,5 +1,6 @@
 #pragma once
 #include "precompiled.h"
+#include <cctype>
 #define LM_VER std::string("v1.2.4")
 
 typedef HWND hwnd;

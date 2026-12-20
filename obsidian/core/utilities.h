@@ -238,9 +238,11 @@ namespace resolver
 
 	inline float yaw_norm(float y)
 	{
-		while (y > 180.0f) y -= 360.0f;
-		while (y < -180.0f) y += 360.0f;
-		return y;
+		if (!std::isfinite(y)) return 0.0f;
+		float r = remainderf(y, 360.0f);
+		if (r > 180.0f) r -= 360.0f;
+		else if (r < -180.0f) r += 360.0f;
+		return r;
 	}
 
 	inline qangle get_eye_angles(centity* e)

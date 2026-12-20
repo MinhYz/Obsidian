@@ -63,10 +63,11 @@ namespace legit
 
 		void check_backtrack(int player_id, bool check_visibility, bool check_penetration, float* fov, int* bone_id, int* tick, centity* entity, qangle* angle, short* best_priority, cvector* point)
 		{
-			if (player_id < 0 || player_id >= 64 || !global::cmd) return;
+			if (player_id < 0 || player_id >= 65 || !global::cmd) return;
 			int max_ticks = max(1, min(backtrack::kMaxTicks, sets->legit.backtrack.ticks));
 			if (sets->legit.backtrack.enabled && !points.empty() && !sets->misc.antismac)
 			{
+				std::lock_guard<std::recursive_mutex> btlk(backtrack::bt_mutex);
 				// records lưu theo slot rec_tick % 14 -> quét đủ 14 slot, lọc theo ticks
 				for (int id = 0; id < backtrack::kMaxTicks; id++)
 				{
@@ -159,7 +160,7 @@ namespace legit
 
 				bool visible = is_visible(entity, point);
 				bool penetrable = false;
-				if (check_penetration && !visible)
+				if (check_penetration && !visible && global::weapon)
 				{
 					weaponinfo_t w;
 					get_weapon_info(global::weapon->get_weaponid(), global::weapon->is_silenced(), w);
@@ -197,7 +198,7 @@ namespace legit
 
 					bool visible = is_visible(entity, p_point);
 					bool penetrable = false;
-					if (check_penetration && !visible)
+					if (check_penetration && !visible && global::weapon)
 					{
 						weaponinfo_t w;
 						get_weapon_info(global::weapon->get_weaponid(), global::weapon->is_silenced(), w);
@@ -367,7 +368,7 @@ namespace legit
 
 			if (point.IsZero() || bone_id == -1) return;
 
-			if (id == best_id && fov > sets->legit.aim.fov)
+			if (id == best_id && fov > effective_fov(entity))
 			{
 				best_id = -1;
 				best_fov = 180.f;
@@ -401,7 +402,7 @@ namespace legit
 			// P.P.S: ïðè÷èíà - íà÷èíàåò íååñòåñòâåííî âåðòåòüñÿ
 			if (sets->legit.aim.fov <= 0.f || points.empty() || !should_aim() || (!cvar(ragemode).value && (global::cmd->viewangles.x < -87.f || global::cmd->viewangles.x > 87.f))) return;
 
-			global::weapon->update_acc_penalty();
+			// Không gọi update_acc_penalty() thủ công: engine đã cập nhật mỗi frame (tránh decay kép)
 
 			if (sets->legit.aim.auto_scope && global::weapon && global::weapon->get_type() == weap_snip && global::local && !global::local->is_scoped())
 			{
@@ -416,7 +417,7 @@ namespace legit
 				}
 				return;
 			}
-			if (best_id < 0 || best_id >= 64 || !_ent_list || !_engine) { drop(); return; }
+			if (best_id < 0 || best_id >= 65 || !_ent_list || !_engine) { drop(); return; }
 
 			// Reaction time & sticky target
 			static int reaction_target = -1;
@@ -577,7 +578,10 @@ namespace legit
 						pred_hitchance >= sets->rage.hitchance && sets->rage.autoshoot && 
 						(global::weapon->next_primary_attack() - global::curtime) <= 0.f)
 						global::cmd->buttons |= IN_ATTACK;
-					backtrack::best_record = (tick < 0 || tick >= backtrack::kMaxTicks) ? backtrack::crecord() : backtrack::records[best_id][tick];
+					{
+						std::lock_guard<std::recursive_mutex> btlk(backtrack::bt_mutex);
+						backtrack::best_record = (tick < 0 || tick >= backtrack::kMaxTicks || best_id < 0 || best_id >= 65) ? backtrack::crecord() : backtrack::records[best_id][tick];
+					}
 					if (sets->rage.autostop) global::cmd->sidemove = global::cmd->forwardmove = global::cmd->upmove = 0;
 					if (!sets->rage.silent) _engine->set_viewangles(global::cmd->viewangles);
 				}

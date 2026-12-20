@@ -19,6 +19,9 @@ static std::ofstream g_DebugLog;
 static std::mutex g_LogMutex;
 static HANDLE g_InitStopEvent = nullptr;
 static HANDLE g_InitThread = nullptr;
+static std::atomic<bool> g_InitFinished{ false };
+static std::atomic<DWORD> g_InitThreadId{ 0 };
+struct InitFinishGuard { ~InitFinishGuard() { g_InitFinished.store(true); } };
 static const int kMaxLoadedFonts = 32;
 static std::string g_LoadedFonts[kMaxLoadedFonts];
 static int g_LoadedFontCount = 0;
@@ -51,10 +54,16 @@ static void SleepInterruptible(DWORD ms)
 
 static void CloseDebugConsole()
 {
-	std::lock_guard<std::mutex> lk(g_LogMutex);
-	if (g_DebugLog.is_open()) g_DebugLog.close();
-	// Đóng/khôi phục stdio trước khi FreeConsole để tránh stream treo
-	fclose(stdin); fclose(stdout); fclose(stderr);
+	// try_lock: tránh deadlock nếu DllMain detach chạy khi thread khác đang giữ log mutex
+	{
+		std::unique_lock<std::mutex> lk(g_LogMutex, std::try_to_lock);
+		if (lk.owns_lock() && g_DebugLog.is_open()) g_DebugLog.close();
+	} // destructor tự unlock nếu owns_lock (không gọi unlock() vô điều kiện -> tránh std::terminate)
+	// Reopen stdio về NUL (không fclose trực tiếp để stream không bị treo/dangling)
+	FILE* f = nullptr;
+	freopen_s(&f, "NUL", "r", stdin);
+	freopen_s(&f, "NUL", "w", stdout);
+	freopen_s(&f, "NUL", "w", stderr);
 	FreeConsole();
 }
 
@@ -204,11 +213,28 @@ LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
 	DWORD code = pExceptionInfo->ExceptionRecord->ExceptionCode;
 
 	// Chỉ dump các exception chí mạng; bỏ qua first-chance C++ / RPC / debug / guard-page
+	// Không dump khi stack overflow (stack đã cạn, gọi MiniDumpWriteDump sẽ chết theo)
 	if (code != EXCEPTION_ACCESS_VIOLATION &&
 		code != EXCEPTION_ILLEGAL_INSTRUCTION &&
-		code != EXCEPTION_STACK_OVERFLOW &&
 		code != EXCEPTION_INT_DIVIDE_BY_ZERO)
 		return EXCEPTION_CONTINUE_SEARCH;
+
+	// Bỏ qua AV phát sinh bên trong ntdll/kernelbase (IsBadReadPtr/IsBadWritePtr dùng SEH nội bộ).
+	// Nếu không, VEH (chạy trước frame SEH) sẽ tưởng đây là crash thật và freeze game để dump.
+	PVOID addr = pExceptionInfo->ExceptionRecord->ExceptionAddress;
+	if (code == EXCEPTION_ACCESS_VIOLATION && addr)
+	{
+		MEMORY_BASIC_INFORMATION mbi = {};
+		if (VirtualQuery(addr, &mbi, sizeof(mbi)) && mbi.AllocationBase)
+		{
+			HMODULE mods[3] = { GetModuleHandleA("ntdll.dll"), GetModuleHandleA("kernelbase.dll"), GetModuleHandleA("kernel32.dll") };
+			for (int i = 0; i < 3; i++)
+			{
+				if (mods[i] && mbi.AllocationBase == (PVOID)mods[i])
+					return EXCEPTION_CONTINUE_SEARCH; // AV từ probe của IsBadReadPtr/IsBadWritePtr -> để SEH xử lý
+			}
+		}
+	}
 
 	// Chống tái nhập (exception trong lúc đang dump)
 	if (InterlockedCompareExchange(&g_Dumping, 1, 0) != 0)
@@ -233,12 +259,15 @@ LONG WINAPI SafeCrashHandler(PEXCEPTION_POINTERS pExceptionInfo)
 		);
 		CloseHandle(hDumpFile);
 	}
+	InterlockedExchange(&g_Dumping, 0); // cho phép dump các crash sau (không khóa vĩnh viễn)
 	return EXCEPTION_CONTINUE_SEARCH;
 }
 
 // 4. DLL Lifecycle & Module Synchronization
 DWORD WINAPI MainInitThread(LPVOID lpParam)
 {
+	InitFinishGuard init_guard;
+	g_InitThreadId.store(GetCurrentThreadId());
 	// 3. Console & File Realtime Logger
 	AllocConsole();
 	FILE* fp = nullptr;
@@ -251,7 +280,6 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 	LogTrace("   OBSIDIAN CS:S DEEP DIAGNOSTIC TRACE INITIALIZED        ");
 	LogTrace("=============================================================");
 
-	if (g_InitStopEvent) ResetEvent(g_InitStopEvent);
 	// Polling loop for game module availability (Timeout 30s)
 	const char* requiredModules[] = {
 		"client.dll",
@@ -391,23 +419,21 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
 			RemoveVectoredExceptionHandler(g_VehHandle);
 			g_VehHandle = nullptr;
 		}
-		// Yêu cầu MainInitThread dừng và đợi nó kết thúc trước khi đóng log/unload
+		// KHÔNG WaitForSingleObject trong DllMain (Loader Lock):
+		// - nếu detach do chính MainInitThread gọi FreeLibraryAndExitThread -> self-wait 3s
+		// - nếu detach do thread khác -> MainInitThread không thể thoát khi bị Loader Lock chặn
+		// Chỉ signal stop event; thread tự thoát ở điểm dừng kế tiếp (SleepInterruptible).
 		if (g_InitStopEvent) SetEvent(g_InitStopEvent);
-		if (g_InitThread)
+		// Nếu init thread đã kết thúc (hoặc detach do chính nó gọi) -> dọn font/handle an toàn
+		if (g_InitFinished.load() || g_InitThreadId.load() == GetCurrentThreadId())
 		{
-			WaitForSingleObject(g_InitThread, 3000);
-			CloseHandle(g_InitThread);
-			g_InitThread = nullptr;
+			for (int i = 0; i < g_LoadedFontCount; i++)
+				RemoveFontResourceExA(g_LoadedFonts[i].c_str(), FR_PRIVATE, 0);
+			g_LoadedFontCount = 0;
+			if (g_InitThread) { CloseHandle(g_InitThread); g_InitThread = nullptr; }
+			if (g_InitStopEvent) { CloseHandle(g_InitStopEvent); g_InitStopEvent = nullptr; }
 		}
-		if (g_InitStopEvent) { CloseHandle(g_InitStopEvent); g_InitStopEvent = nullptr; }
-		for (int i = 0; i < g_LoadedFontCount; i++)
-			RemoveFontResourceExA(g_LoadedFonts[i].c_str(), FR_PRIVATE, 0);
-		g_LoadedFontCount = 0;
-		{
-			std::lock_guard<std::mutex> lk(g_LogMutex);
-			if (g_DebugLog.is_open())
-				g_DebugLog.close();
-		}
+		CloseDebugConsole(); // đóng console + log sạch (try_lock, không chờ thread)
 		return TRUE;
 	}
 	return TRUE;

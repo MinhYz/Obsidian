@@ -32,7 +32,7 @@ namespace models
 	void end(imaterial* model_material, const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
 	{
 		draw_execute(state, p_info, p_custom_bone_to_world);
-		_model_render->forced_material_override(NULL);
+		if (_model_render) _model_render->forced_material_override(NULL);
 
 		// Luôn khôi phục color modulation & blend để không lem màu sang súng/prop vẽ sau
 		if (_render_view)
@@ -76,11 +76,19 @@ namespace models
 
 		void apply_chams(imaterial* material, color p_color)
 		{
+			if (sets && sets->visuals.chams_glow > 0.01f && fabsf(sets->visuals.chams_glow - 1.0f) > 0.01f)
+			{
+				float g = max(0.4f, min(2.0f, sets->visuals.chams_glow));
+				p_color.r = (int)max(0, min(255, (int)(p_color.r * g)));
+				p_color.g = (int)max(0, min(255, (int)(p_color.g * g)));
+				p_color.b = (int)max(0, min(255, (int)(p_color.b * g)));
+			}
 			auto fcolor = p_color.divide();
-			float model_color[4]; _render_view->get_color_modulation(model_color);
+			float model_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f }; // get_color_modulation chỉ ghi 3 float (RGB)
+			_render_view->get_color_modulation(model_color);
 			float alpha = _render_view->get_blend();
 			bool color_diff = fabsf(model_color[0] - fcolor[0]) > 0.001f || fabsf(model_color[1] - fcolor[1]) > 0.001f ||
-				fabsf(model_color[2] - fcolor[2]) > 0.001f || fabsf(model_color[3] - fcolor[3]) > 0.001f;
+				fabsf(model_color[2] - fcolor[2]) > 0.001f;
 			if (color_diff)
 				_render_view->set_color_modulation(fcolor);
 			if (fcolor[3] != alpha)
@@ -108,16 +116,21 @@ namespace models
 				}*/
 
 				crecord record;
+				crecord best_record; // snapshot an toàn dưới mutex
 				cvector origin(0, 0, 0);
 
-				if (legit::backtrack::draw && sets->legit.backtrack.style[0] && global::cmd &&
-					p_info.entity_index >= 0 && p_info.entity_index < 65 && sets->legit.backtrack.ticks > 0 && offsets::tickbase)
 				{
-					origin = entity->get_origin();
-					int ticks_clamped = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
-					int slot = ((global::cmd->tick_count % kMaxTicks) - ticks_clamped + 1) % kMaxTicks;
-					if (slot < 0) slot += kMaxTicks;
-					record = records[p_info.entity_index][slot];
+					std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
+					best_record = legit::backtrack::best_record;
+					if (legit::backtrack::draw && sets->legit.backtrack.style[0] && global::cmd &&
+						p_info.entity_index >= 0 && p_info.entity_index < 65 && sets->legit.backtrack.ticks > 0 && offsets::tickbase)
+					{
+						origin = entity->get_origin();
+						int ticks_clamped = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
+						int slot = ((global::cmd->tick_count % kMaxTicks) - ticks_clamped + 1) % kMaxTicks;
+						if (slot < 0) slot += kMaxTicks;
+						record = records[p_info.entity_index][slot];
+					}
 				}
 
 				// Map đủ 10 mode menu -> 3 thuộc tính material (flat / wireframe / shine)
@@ -188,8 +201,9 @@ namespace models
 		{
 			void run(string name, imaterial* model_material, const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
 			{
-				if (strstr(name.c_str(), "models/weapons/") && ((sets->visuals.other_chams[0] && sets->visuals.other_chams[1]) ||
-					((strstr(name.c_str(), "/v_") && sets->visuals.other_chams[0]) || (sets->visuals.other_chams[1] && strstr(name.c_str(), "/w_")))))
+				const bool want_wpn_chams = sets->visuals.other_chams[0] || sets->visuals.wpn_chams; // #14 wire Neverlose Weapon Chams
+				if (strstr(name.c_str(), "models/weapons/") && ((want_wpn_chams && sets->visuals.other_chams[1]) ||
+					((strstr(name.c_str(), "/v_") && want_wpn_chams) || (sets->visuals.other_chams[1] && strstr(name.c_str(), "/w_")))))
 				{
 					// v_ => â ðóêå | w_ => â ïðîñòðàíñòâå
 					bool in_hand = strstr(name.c_str(), "/v_");
@@ -282,14 +296,14 @@ namespace models
 			snprintf(name, sizeof(name), "#textured_cham_material%i.vmt", id);
 			id++;
 
-			key_value* keyvalues = (key_value*)calloc(1, sizeof(key_value));
+			key_value* keyvalues = (key_value*)key_values::alloc_keyvalue(sizeof(key_value));
 			if (!keyvalues) return nullptr;
-			key_values::singleton()->initialize(keyvalues, (char*)baseType);
-			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { free(keyvalues); return nullptr; }
+			if (!key_values::singleton()->initialize(keyvalues, (char*)baseType)) { key_values::free_keyvalue(keyvalues); return nullptr; }
+			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { key_values::free_keyvalue(keyvalues); return nullptr; }
 
 			imaterial* created_material = _mat_sys->create_material(name, (void*)keyvalues);
 			if (!created_material) {
-				free(keyvalues);
+				key_values::free_keyvalue(keyvalues);
 				return nullptr;
 			}
 			created_material->increment_reference_count();
@@ -410,14 +424,14 @@ namespace models
 			sprintf_s(name, sizeof(name), "#skin_material%i.vmt", id);
 			id++;
 
-			key_value* keyvalues = (key_value*)calloc(1, sizeof(key_value));
+			key_value* keyvalues = (key_value*)key_values::alloc_keyvalue(sizeof(key_value));
 			if (!keyvalues) return nullptr;
-			key_values::singleton()->initialize(keyvalues, (char*)"VertexLitGeneric");
-			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { free(keyvalues); return nullptr; }
+			if (!key_values::singleton()->initialize(keyvalues, (char*)"VertexLitGeneric")) { key_values::free_keyvalue(keyvalues); return nullptr; }
+			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { key_values::free_keyvalue(keyvalues); return nullptr; }
 
 			imaterial* created_material = _mat_sys->create_material(name, (void*)keyvalues);
 			if (!created_material) {
-				free(keyvalues);
+				key_values::free_keyvalue(keyvalues);
 				return nullptr;
 			}
 			created_material->increment_reference_count();
@@ -495,7 +509,7 @@ namespace models
 			}
 		}
 
-		if (!is_player && (sets->visuals.other_chams[0] || sets->visuals.other_chams[1] || sets->visuals.other_chams[2]))
+		if (!is_player && (sets->visuals.other_chams[0] || sets->visuals.other_chams[1] || sets->visuals.other_chams[2] || sets->visuals.wpn_chams))
 		{
 			chams::other::run(name, model_material[0], state, p_info, p_custom_bone_to_world);
 		}

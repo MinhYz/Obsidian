@@ -31,6 +31,13 @@ struct an_var
 	string category, name;
 };
 
+namespace Menu
+{
+	extern int current_layout;
+	extern int nl_surface_mode;
+	extern int nl_custom_accent;
+}
+
 namespace configs
 {
 	inline deque<an_var<int>> ints;
@@ -144,9 +151,11 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->visuals.chams_t.r, "visuals.chams", "chams_t.r"));
 		ints.push_back(an_var<int>(&sets->visuals.chams_t.g, "visuals.chams", "chams_t.g"));
 		ints.push_back(an_var<int>(&sets->visuals.chams_t.b, "visuals.chams", "chams_t.b"));
+		ints.push_back(an_var<int>(&sets->visuals.chams_t.a, "visuals.chams", "chams_t.a"));
 		ints.push_back(an_var<int>(&sets->visuals.chams_ct.r, "visuals.chams", "chams_ct.r"));
 		ints.push_back(an_var<int>(&sets->visuals.chams_ct.g, "visuals.chams", "chams_ct.g"));
 		ints.push_back(an_var<int>(&sets->visuals.chams_ct.b, "visuals.chams", "chams_ct.b"));
+		ints.push_back(an_var<int>(&sets->visuals.chams_ct.a, "visuals.chams", "chams_ct.a"));
 		bools.push_back(an_var<bool>(&sets->visuals.chams_style[0], "visuals.chams", "style_invis"));
 		bools.push_back(an_var<bool>(&sets->visuals.chams_style[1], "visuals.chams", "style_shine"));
 		bools.push_back(an_var<bool>(&sets->visuals.chams_style[2], "visuals.chams", "style_glow"));
@@ -178,9 +187,11 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->visuals.esp_t.r, "visuals.esp", "esp_t.r"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_t.g, "visuals.esp", "esp_t.g"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_t.b, "visuals.esp", "esp_t.b"));
+		ints.push_back(an_var<int>(&sets->visuals.esp_t.a, "visuals.esp", "esp_t.a"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_ct.r, "visuals.esp", "esp_ct.r"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_ct.g, "visuals.esp", "esp_ct.g"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_ct.b, "visuals.esp", "esp_ct.b"));
+		ints.push_back(an_var<int>(&sets->visuals.esp_ct.a, "visuals.esp", "esp_ct.a"));
 		bools.push_back(an_var<bool>(&sets->visuals.fade, "visuals.esp", "fade"));
 		//bools.push_back(an_var<bool>(&sets->visuals.fancy_w2s, "visuals.esp", "fancy_w2s"));
 
@@ -273,6 +284,7 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->visuals.hand_color.r, "visuals.chams", "hand_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.hand_color.g, "visuals.chams", "hand_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.hand_color.b, "visuals.chams", "hand_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.hand_color.a, "visuals.chams", "hand_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.viewmodel_fov, "visuals.other", "viewmodel_fov"));
 		floats.push_back(an_var<float>(&sets->visuals.fov, "visuals.other", "fov"));
 		bools.push_back(an_var<bool>(&sets->visuals.enable_custom_model, "visuals.other", "enable_custom_model"));
@@ -294,33 +306,39 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.r, "visuals.hat", "head_accessory_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.g, "visuals.hat", "head_accessory_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.b, "visuals.hat", "head_accessory_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.head_accessory_color.a, "visuals.hat", "head_accessory_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.head_accessory_size, "visuals.hat", "head_accessory_size"));
 		floats.push_back(an_var<float>(&sets->visuals.head_accessory_height, "visuals.hat", "head_accessory_height"));
 		bools.push_back(an_var<bool>(&sets->visuals.energy_wings, "visuals.fx", "energy_wings"));
 		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.r, "visuals.fx", "energy_wings_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.g, "visuals.fx", "energy_wings_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.b, "visuals.fx", "energy_wings_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.energy_wings_color.a, "visuals.fx", "energy_wings_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.energy_wings_size, "visuals.fx", "energy_wings_size"));
 		bools.push_back(an_var<bool>(&sets->visuals.magic_circle, "visuals.fx", "magic_circle"));
 		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.r, "visuals.fx", "magic_circle_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.g, "visuals.fx", "magic_circle_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.b, "visuals.fx", "magic_circle_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.magic_circle_color.a, "visuals.fx", "magic_circle_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.magic_circle_size, "visuals.fx", "magic_circle_size"));
 		bools.push_back(an_var<bool>(&sets->visuals.bullet_tracers, "visuals.fx", "bullet_tracers"));
 		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.r, "visuals.fx", "bullet_tracers_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.g, "visuals.fx", "bullet_tracers_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.b, "visuals.fx", "bullet_tracers_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.bullet_tracers_color.a, "visuals.fx", "bullet_tracers_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.bullet_tracers_duration, "visuals.fx", "bullet_tracers_duration"));
 		bools.push_back(an_var<bool>(&sets->visuals.impact_rings, "visuals.fx", "impact_rings"));
 		bools.push_back(an_var<bool>(&sets->visuals.laser_sight, "visuals.fx", "laser_sight"));
 		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.r, "visuals.fx", "laser_sight_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.g, "visuals.fx", "laser_sight_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.b, "visuals.fx", "laser_sight_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.laser_sight_color.a, "visuals.fx", "laser_sight_color.a"));
 		floats.push_back(an_var<float>(&sets->visuals.laser_sight_length, "visuals.fx", "laser_sight_length"));
 		ints.push_back(an_var<int>(&sets->visuals.kill_effect, "visuals.fx", "kill_effect"));
 		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.r, "visuals.fx", "kill_effect_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.g, "visuals.fx", "kill_effect_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.b, "visuals.fx", "kill_effect_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.kill_effect_color.a, "visuals.fx", "kill_effect_color.a"));
 		bools.push_back(an_var<bool>(&sets->visuals.item_light_beams, "visuals.fx", "item_light_beams"));
 		bools.push_back(an_var<bool>(&sets->visuals.screen_hit_pulse, "visuals.fx", "screen_hit_pulse"));
 		bools.push_back(an_var<bool>(&sets->visuals.grenade_trajectory, "visuals.fx", "grenade_trajectory"));
@@ -329,10 +347,12 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.r, "visuals.fx", "fov_circle_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.g, "visuals.fx", "fov_circle_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.b, "visuals.fx", "fov_circle_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.fov_circle_color.a, "visuals.fx", "fov_circle_color.a"));
 		bools.push_back(an_var<bool>(&sets->visuals.damage_indicator, "visuals.fx", "damage_indicator"));
 		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.r, "visuals.fx", "damage_indicator_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.g, "visuals.fx", "damage_indicator_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.b, "visuals.fx", "damage_indicator_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.damage_indicator_color.a, "visuals.fx", "damage_indicator_color.a"));
 		ints.push_back(an_var<int>(&sets->visuals.health_bar_pos, "visuals.fx", "health_bar_pos"));
 		ints.push_back(an_var<int>(&sets->visuals.armor_bar_pos, "visuals.fx", "armor_bar_pos"));
 		ints.push_back(an_var<int>(&sets->visuals.name_pos, "visuals.fx", "name_pos"));
@@ -410,23 +430,35 @@ namespace configs
 		bools.push_back(an_var<bool>(&sets->menu.opened, "menu", "opened"));
 		ints.push_back(an_var<int>(&sets->menu.menu_key, "menu", "menu_key"));
 		ints.push_back(an_var<int>(&sets->menu.cur_tab, "menu", "cur_tab"));
+		ints.push_back(an_var<int>(&sets->menu.x, "menu", "x"));
+		ints.push_back(an_var<int>(&sets->menu.y, "menu", "y"));
+		for (int i = 0; i < 6; i++)
+			bools.push_back(an_var<bool>(&sets->info.style[i], "information", "style_" + to_str(i)));
+		ints.push_back(an_var<int>(&Menu::current_layout, "menu", "layout"));
+		ints.push_back(an_var<int>(&Menu::nl_surface_mode, "menu", "surface_mode"));
+		ints.push_back(an_var<int>(&Menu::nl_custom_accent, "menu", "custom_accent"));
 
 		// ---- Bổ sung các field màu / phụ kiện còn thiếu ----
 		ints.push_back(an_var<int>(&sets->misc.draw_color.r, "misc", "draw_color.r"));
 		ints.push_back(an_var<int>(&sets->misc.draw_color.g, "misc", "draw_color.g"));
 		ints.push_back(an_var<int>(&sets->misc.draw_color.b, "misc", "draw_color.b"));
+		ints.push_back(an_var<int>(&sets->misc.draw_color.a, "misc", "draw_color.a"));
 		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.r, "visuals.fx", "impact_rings_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.g, "visuals.fx", "impact_rings_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.b, "visuals.fx", "impact_rings_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.impact_rings_color.a, "visuals.fx", "impact_rings_color.a"));
 		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.r, "visuals.fx", "item_light_beams_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.g, "visuals.fx", "item_light_beams_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.b, "visuals.fx", "item_light_beams_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.item_light_beams_color.a, "visuals.fx", "item_light_beams_color.a"));
 		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.r, "visuals.fx", "screen_hit_pulse_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.g, "visuals.fx", "screen_hit_pulse_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.b, "visuals.fx", "screen_hit_pulse_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.screen_hit_pulse_color.a, "visuals.fx", "screen_hit_pulse_color.a"));
 		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.r, "visuals.fx", "grenade_trajectory_color.r"));
 		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.g, "visuals.fx", "grenade_trajectory_color.g"));
 		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.b, "visuals.fx", "grenade_trajectory_color.b"));
+		ints.push_back(an_var<int>(&sets->visuals.grenade_trajectory_color.a, "visuals.fx", "grenade_trajectory_color.a"));
 
 		cvars.setup();
 		// TODO: fix console variables saving/loading
@@ -471,6 +503,9 @@ namespace configs
 		for (auto var : bools) var.parse(path);
 		for (auto var : floats) var.parse(path);
 
+		// Sync hotkey menu với biến vừa load
+		extern void sync_menu_key_after_config_load();
+		sync_menu_key_after_config_load();
 		return true;
 	}
 

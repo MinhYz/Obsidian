@@ -110,6 +110,9 @@ namespace legit
 
 			static DWORD last_target = 0;
 			static float target_seen_at = 0.0f;
+			static float last_trg_curtime = 0.0f;
+			if (global::curtime < last_trg_curtime) { last_target = 0; target_seen_at = 0.0f; } // map change
+			last_trg_curtime = global::curtime;
 
 			if (!trace.m_pEnt || !trace.m_pEnt->valid() || trace.m_pEnt->get_class_id() != get_ccsplayer_class_id() || (trace.m_pEnt->get_team() == global::local->get_team()) || trace.allsolid || !valid_hitbox(trace.hitgroup))
 			{

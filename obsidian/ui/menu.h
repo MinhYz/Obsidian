@@ -23,12 +23,15 @@ namespace Menu
 	};
 
 	extern bool show_menu;
+	bool IsKeybindsHudEnabled();
+	void RenderKeybindsHud();
 	extern bool is_binding_key;
 	extern int menu_toggle_vk;  // Configurable VK code to toggle menu (default 0x4D = 'M')
 	extern int current_tab;
 	extern int current_theme;
 	extern int current_layout;
 	extern int nl_surface_mode; // 0: Dark, 1: Blue, 2: Violet, 3: Light
+	extern int nl_custom_accent;
 	struct NLBlurRect { float x, y, w, h, rounding; };
 	using NLBlurCallbackFn = void(*)(ImDrawList* dl, const NLBlurRect& rect);
 	extern NLBlurCallbackFn nl_blur_fn;

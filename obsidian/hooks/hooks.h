@@ -120,6 +120,11 @@ namespace hooks
 	bool surf_fonts_ready = false;
 	bool fonts_registered = false;
 	memory::vthook* d3d9;
+	inline std::atomic<bool> g_hooks_removing{ false };
+	inline std::mutex g_render_mutex; // serialize endscene/reset với hooks::remove()
+	inline std::string g_hook_fonts[16];
+	inline int g_hook_font_count = 0;
+
 	using endscene_fn = long(__stdcall*)(IDirect3DDevice9* device);
 	endscene_fn o_endscene;
 	long __stdcall endscene_hook(IDirect3DDevice9* device)
@@ -129,11 +134,12 @@ namespace hooks
 		if (!o_endscene || !device)
 			return 0;
 
-		// Reentrancy guard
-		static bool in_endscene = false;
-		if (in_endscene)
+		if (g_hooks_removing.load())
 			return o_endscene(device);
-		in_endscene = true;
+		// Reentrancy + unload guard: giữ lock suốt hook, remove() sẽ chờ lock này thay vì TOCTOU
+		std::unique_lock<std::mutex> render_lock(g_render_mutex, std::try_to_lock);
+		if (!render_lock.owns_lock() || g_hooks_removing.load())
+			return o_endscene(device);
 
 		// #40: đăng ký font GDI (FR_PRIVATE) để D3DX/ISurface nhận đúng font .ttf
 		if (!fonts_registered)
@@ -151,8 +157,10 @@ namespace hooks
 			};
 			for (const char* ff : font_files)
 			{
-				if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES)
-					AddFontResourceExA(ff, FR_PRIVATE, 0);
+				if (GetFileAttributesA(ff) != INVALID_FILE_ATTRIBUTES && AddFontResourceExA(ff, FR_PRIVATE, 0))
+				{
+					if (g_hook_font_count < 16) g_hook_fonts[g_hook_font_count++] = ff;
+				}
 			}
 		}
 
@@ -179,7 +187,6 @@ namespace hooks
 			{
 				if ((int)vp.Width != global::screen.right || (int)vp.Height != global::screen.bottom)
 				{
-					in_endscene = false;
 					return o_endscene(device);
 				}
 			}
@@ -264,11 +271,13 @@ namespace hooks
 			skeet_cfg.OversampleH = 2;
 			skeet_cfg.OversampleV = 2;
 			skeet_cfg.PixelSnapH = true;
-			skeet_cfg.FontDataOwnedByAtlas = false;
 			static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
 			Menu::font_skeet_icons = load_font("AstriumTabs.ttf", 22.0f, &skeet_cfg, skeet_ranges);
 			if (!Menu::font_skeet_icons)
+			{
+				skeet_cfg.FontDataOwnedByAtlas = false; // static .rdata fallback: không để ImGui free
 				Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f, &skeet_cfg, skeet_ranges);
+			}
 
 			// Sync the Neverlose popover keybind display with the real in-game menu hotkey
 			Menu::menu_toggle_vk = sets->menu.menu_key;
@@ -297,23 +306,28 @@ namespace hooks
 				sets->menu.panic = false;
 			global::sendpacket = true;
 
-			in_endscene = false;
 			return o_endscene(device);
 		}
 
 		// #08: khi không còn trong game -> clear toàn bộ con trỏ entity/cmd, tránh dangling (UAF)
 		if (_engine && !_engine->in_game())
 		{
-			global::local = nullptr;
-			global::weapon = nullptr;
-			global::local_observed = nullptr;
-			global::cmd = nullptr;
+			{
+				std::lock_guard<std::mutex> slk(global::state_mutex);
+				global::local = nullptr;
+				global::weapon = nullptr;
+				global::local_observed = nullptr;
+				global::cmd = nullptr;
+			}
 
 			if (!global::map_changed)
 			{
 				events::bomb_timer::defuse_time = events::bomb_timer::explosion_time = events::hitmarker::timer = events::hitmarker::kill_timer = 0.f;
 				legit::backtrack::clear_all();
-				legit::backtrack::best_record = legit::backtrack::crecord();
+				{
+					std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
+					legit::backtrack::best_record = legit::backtrack::crecord();
+				}
 				legit::backtrack::draw = false;
 				misc::fake_ping::clear();
 				{
@@ -391,7 +405,7 @@ namespace hooks
 		}
 		else
 		{
-			if (!st_crosshair)
+			if (!st_crosshair && _engine)
 			{
 				_engine->clientcmd_unrestricted("crosshair 1");
 				st_crosshair = true;
@@ -435,6 +449,7 @@ namespace hooks
 			sets->menu.opened = Menu::show_menu; // sync when menu closed via X button
 		static bool was_menu_open = false;
 		const bool menu_is_open = Menu::show_menu || sets->menu.opened;
+		const bool binds_hud_on = Menu::IsKeybindsHudEnabled();
 		if (menu_is_open)
 		{
 			was_menu_open = true;
@@ -448,7 +463,7 @@ namespace hooks
 			if (ImGui::GetCurrentContext()) ImGui::GetIO().MouseDrawCursor = false;
 			SetCursor(LoadCursorA(nullptr, (const char*)32512)); // restore system arrow after software cursor
 		}
-		if (Menu::show_menu || sets->menu.opened)
+		if (menu_is_open || binds_hud_on)
 		{
 			// Lưu/tắt/khôi phục render state để menu không bạc màu/cháy sáng trên map HDR
 			DWORD old_srgb = FALSE, old_colorwrite = 0, old_alpha = FALSE;
@@ -459,12 +474,13 @@ namespace hooks
 			device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xFFFFFFFF);
 
 			ImGuiIO& imio = ImGui::GetIO();
-			imio.MouseDrawCursor = true; // luôn vẽ con trỏ ImGui để không bị mất trong fullscreen
+			imio.MouseDrawCursor = menu_is_open; // chỉ vẽ con trỏ ImGui khi menu mở
 			ImGui_ImplDX9_NewFrame();
 			ImGui_ImplWin32_NewFrame();
 			ImGui::NewFrame();
 
 			Menu::Render();
+			if (!menu_is_open) Menu::RenderKeybindsHud();
 
 			ImGui::EndFrame();
 			ImGui::Render();
@@ -477,7 +493,6 @@ namespace hooks
 				ImGui::GetIO().MouseDrawCursor = false;
 		}
 
-		in_endscene = false;
 		return o_endscene(device);
 	}
 
@@ -487,6 +502,9 @@ namespace hooks
 	{
 		if (!o_reset)
 			return 0;
+		std::unique_lock<std::mutex> render_lock(g_render_mutex, std::try_to_lock);
+		if (!render_lock.owns_lock() || g_hooks_removing.load())
+			return o_reset(device, pp);
 
 		if (device)
 			d3d::device = device;
@@ -555,7 +573,10 @@ namespace hooks
 
 		global::local_id = _engine->get_local_id();
 		if (global::local_id > 0 && _ent_list)
+		{
+			std::lock_guard<std::mutex> slk(global::state_mutex);
 			global::local = _ent_list->get_centity(global::local_id);
+		}
 
 		if (sets->misc.draw_mode == 0) misc::draw::draw();
 
@@ -783,7 +804,10 @@ namespace hooks
 		{
 			cusercmd* candidate = &((cusercmd*)usercmd_ptr)[cmd_index];
 			if (!IsBadReadPtr(candidate, sizeof(cusercmd)))
+			{
+				std::lock_guard<std::mutex> slk(global::state_mutex);
 				global::cmd = candidate;
+			}
 		}
 		DWORD verified_ptr = *(DWORD*)((DWORD)_input + VERIFIEDCMDOFFSET);
 		if (verified_ptr > 0x10000)
@@ -797,16 +821,26 @@ namespace hooks
 		if (_globals == nullptr)
 			_globals = interfaces::resolve_globals();
 
+		const int cmd_local_id = (_engine && _engine->is_connected() && _engine->in_game()) ? _engine->get_local_id() : 0;
+		centity* cmd_local_ptr = (cmd_local_id > 0 && _ent_list) ? _ent_list->get_centity(cmd_local_id) : nullptr;
 		if (!sets->menu.panic && _engine && _ent_list && _globals && _engine->is_connected() && _engine->in_game() && global::cmd && global::cmd->command_number != 0 &&
-			(global::local_id = _engine->get_local_id()) > 0 && (global::local = _ent_list->get_centity(global::local_id)))
+			cmd_local_id > 0 && cmd_local_ptr)
 		{
+			{
+				std::lock_guard<std::mutex> slk(global::state_mutex);
+				global::local_id = cmd_local_id;
+				global::local = cmd_local_ptr;
+			}
 			Vector orig_angles = global::cmd->viewangles;
 
 			// #08/#20: đổi map -> clear backtrack 14 tick + fake_ping; KHÔNG ghi vtable vào CNetChan đã chết
 			if (global::map_changed)
 			{
 				legit::backtrack::clear_all();
-				legit::backtrack::best_record = legit::backtrack::crecord();
+				{
+					std::lock_guard<std::recursive_mutex> btlk(legit::backtrack::bt_mutex);
+					legit::backtrack::best_record = legit::backtrack::crecord();
+				}
 				resolver::reset_all();
 				misc::fake_ping::clear();
 				if (netchannel)
@@ -859,9 +893,12 @@ namespace hooks
 				_globals = interfaces::resolve_globals();
 			if (_globals && _globals->interval_per_tick > 0.0f)
 				global::curtime = (float)global::local->get_tickbase() * _globals->interval_per_tick;
-			global::weapon = global::local->get_weapon();
-			auto observed = global::local->get_spec_player();
-			global::local_observed = (global::local->valid() || observed == nullptr || global::local->get_spec_mode() != 4) ? global::local : observed;
+			{
+				std::lock_guard<std::mutex> slk(global::state_mutex);
+				global::weapon = global::local->get_weapon();
+				auto observed = global::local->get_spec_player();
+				global::local_observed = (global::local->valid() || observed == nullptr || global::local->get_spec_mode() != 4) ? global::local : observed;
+			}
 			//weaponinfo_t w;
 			//get_weapon_info(global::weapon->get_weaponid(), global::weapon->is_silenced(), w);
 			//console::write(str(to_str(w.fPenetrationDistance) + " " + to_str(w.fPenetrationPower) + " " + to_str(w.iBulletType)), color::enabled());
@@ -926,7 +963,7 @@ namespace hooks
 
 				// #32: duyệt 1..max_clients (bỏ worldspawn id 0, không bỏ sót player cuối)
 				int max_cl = _engine->get_max_clients();
-				for (int id = 1; id <= max_cl && id < 64; id++)
+				for (int id = 1; id <= max_cl && id < 65; id++)
 				{
 					if (id == global::local_id)
 					{
@@ -1030,6 +1067,7 @@ namespace hooks
 			// #08: clear con trỏ khi chết/spectate/disconnect + reset map_changed
 			if (!_engine || !_engine->in_game() || !_engine->is_connected())
 			{
+				std::lock_guard<std::mutex> slk(global::state_mutex);
 				global::local = nullptr;
 				global::weapon = nullptr;
 				global::local_observed = nullptr;
@@ -1130,7 +1168,7 @@ namespace hooks
 
 							if (!sets->visuals.custom_model_local_only && _ent_list)
 							{
-								for (int i = 1; i <= _engine->get_max_clients() && i < 64; i++)
+								for (int i = 1; i <= _engine->get_max_clients() && i < 65; i++)
 								{
 									if (i == lid) continue;
 									centity* ent = _ent_list->get_centity(i);
@@ -1413,7 +1451,7 @@ namespace hooks
 	{
 		if (!sample || !_ent_list || !global::local || !sets->visuals.enabled) return;
 		if (!(sets->visuals.sound_esp || sets->visuals.footstep_rings)) return;
-		if (entity_index < 0 || entity_index >= 64 || entity_index == global::local_id) return;
+		if (entity_index < 0 || entity_index >= 65 || entity_index == global::local_id) return;
 		auto player = _ent_list->get_centity(entity_index);
 		if (!player || !player->valid()) return;
 		if (!sets->visuals.friends && player->get_team() == global::local->get_team()) return;
@@ -1594,6 +1632,7 @@ namespace hooks
 		if (global::window && o_wndproc)
 			SetWindowLongPtr(global::window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(o_wndproc));
 
+		g_hooks_removing.store(true);
 		console::write("removing other hooks");
 		if (d3d9) { d3d9->unhook(); delete d3d9; d3d9 = nullptr; }
 		if (panel) { panel->unhook(); delete panel; panel = nullptr; }
@@ -1616,13 +1655,20 @@ namespace hooks
 			o_send_datagram = nullptr;
 		}
 
-		d3d::font::restore();
-		if (ImGui::GetCurrentContext())
+		// Chờ endscene/reset hook đang chạy xong (không TOCTOU), rồi mới dọn D3D9/ImGui
 		{
-			ImGui_ImplDX9_Shutdown();
-			ImGui_ImplWin32_Shutdown();
-			ImGui::DestroyContext();
+			std::lock_guard<std::mutex> render_lock(g_render_mutex);
+			d3d::font::restore();
+			if (ImGui::GetCurrentContext())
+			{
+				ImGui_ImplDX9_Shutdown();
+				ImGui_ImplWin32_Shutdown();
+				ImGui::DestroyContext();
+			}
 		}
+		for (int i = 0; i < g_hook_font_count; i++)
+			RemoveFontResourceExA(g_hook_fonts[i].c_str(), FR_PRIVATE, 0);
+		g_hook_font_count = 0;
 		ClipCursor(nullptr);
 	}
 }

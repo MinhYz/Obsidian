@@ -230,6 +230,7 @@ namespace misc
 
 	inline bool shooting()
 	{
+		if (!global::cmd) return false;
 		if ((global::weapon && global::weapon->get_weaponid() != weapon_none) &&
 			((global::cmd->buttons & IN_ATTACK && global::weapon->next_primary_attack() <= global::curtime) ||
 			(global::weapon->get_weaponid() == weapon_knife && global::cmd->buttons & IN_ATTACK2 && global::weapon->next_secondary_attack() <= global::curtime)))

@@ -116,16 +116,16 @@ public:
 	void* target = nullptr;
 };
 
-class ctracefilternoplayer
+class ctracefilternoplayer : public itracefilter
 {
 public:
-	virtual bool ShouldHitEntity(centity* entity, int contentsMask)
+	bool ShouldHitEntity(centity* entity, int contentsMask) override
 	{
 		if (!entity) return false;
 		return !entity->is_player();
 	}
 
-	virtual tracetype_t GetTraceType() const
+	tracetype_t GetTraceType() const override
 	{
 		return TRACE_EVERYTHING;
 	}
@@ -200,7 +200,7 @@ public:
 	bool			allsolid;				// if true, plane is not valid
 	bool			startsolid;				// if true, the initial point was in a solid area
 
-	CBaseTrace() : startpos(0, 0, 0), endpos(0, 0, 0), fraction(0.0f), contents(0), dispFlags(0), allsolid(false), startsolid(false) {}
+	CBaseTrace() : startpos(0, 0, 0), endpos(0, 0, 0), fraction(0.0f), contents(0), dispFlags(0), allsolid(false), startsolid(false) { memset(&plane, 0, sizeof(plane)); }
 
 private:
 	// No copy constructors allowed

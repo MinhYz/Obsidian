@@ -68,8 +68,8 @@ public:
 	};
 	SendPropType	m_Type;
 
-	DVariant() { m_Int64 = 0; m_Type = DPT_Float; }
-	DVariant(float val) { m_Int64 = 0; m_Type = DPT_Float; m_Float = val; }
+	DVariant() { m_Int64 = 0; m_Vector[0] = m_Vector[1] = m_Vector[2] = 0.0f; m_Type = DPT_Float; }
+	DVariant(float val) { for (int i = 0; i < 3; i++) m_Vector[i] = 0.0f; m_Int64 = 0; m_Type = DPT_Float; m_Float = val; }
 
 	const char* ToString()
 	{

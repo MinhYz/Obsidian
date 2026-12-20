@@ -1088,6 +1088,8 @@ void main()
 		glDeleteVertexArrays(1, &s_vao_quad);
 		glDeleteProgram(s_prog_mesh);
 		glDeleteProgram(s_prog_blit);
+		if (s_tex_player) { glDeleteTextures(1, &s_tex_player); s_tex_player = 0; }
+		if (s_tex_ak47) { glDeleteTextures(1, &s_tex_ak47); s_tex_ak47 = 0; }
 		s_ready = false;
 	}
 }
@@ -1125,6 +1127,7 @@ int main(int argc, char* argv[])
 	if (!window)
 	{
 		std::cerr << "Error: SDL_CreateWindow failed: " << SDL_GetError() << std::endl;
+		SDL_Quit();
 		return -1;
 	}
 
@@ -1232,11 +1235,13 @@ int main(int argc, char* argv[])
 	skeet_cfg.OversampleH = 2;
 	skeet_cfg.OversampleV = 2;
 	skeet_cfg.PixelSnapH = true;
-	skeet_cfg.FontDataOwnedByAtlas = false;
 	static const ImWchar skeet_ranges[] = { 0x0020, 0x00FF, 0 };
 	Menu::font_skeet_icons = load_font_safe("scripts/fonts/AstriumTabs.ttf", 22.0f * dpi_scale, &skeet_cfg, skeet_ranges);
 	if (!Menu::font_skeet_icons)
+	{
+		skeet_cfg.FontDataOwnedByAtlas = false; // static .rdata fallback
 		Menu::font_skeet_icons = io.Fonts->AddFontFromMemoryTTF((void*)assets_fonts_AstriumTabs_ttf, sizeof(assets_fonts_AstriumTabs_ttf), 22.0f * dpi_scale, &skeet_cfg, skeet_ranges);
+	}
 
 	// Default to Neverlose v4 layout
 	Menu::current_layout = Menu::LAYOUT_NEVERLOSE_V4;
@@ -1348,7 +1353,7 @@ int main(int argc, char* argv[])
 		Menu::Render();
 
 		ImGui::Render();
-		glViewport(0, 0, (int)io.DisplaySize.x * (int)dpi_scale, (int)io.DisplaySize.y * (int)dpi_scale);
+		glViewport(0, 0, fb_w, fb_h); // dùng đúng framebuffer size, không cắt phần lẻ HiDPI
 		glClearColor(0.04f, 0.04f, 0.06f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 		ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

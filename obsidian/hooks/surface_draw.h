@@ -100,7 +100,7 @@ namespace surf
 
 		inline void polyline(int* px, int* py, int num, color p_color)
 		{
-			if (!_surface) return;
+			if (!_surface || !px || !py || num <= 0) return;
 			_surface->set_color(p_color.r, p_color.g, p_color.b, p_color.a);
 			_surface->polyline(px, py, num);
 		}

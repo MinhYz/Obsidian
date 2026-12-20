@@ -668,7 +668,7 @@ int main()
 	ObsidianLoaderUI::profile_subs[0] = "SteamPipe x86  ·  v92";
 	ObsidianLoaderUI::select_label = "TARGET PROCESS";
 	ObsidianLoaderUI::auto_toggle_label = "Auto-close";
-	ObsidianLoaderUI::opt_auto_open_menu = true;
+	ObsidianLoaderUI::opt_auto_open_menu = false; // mặc định giữ injector mở sau khi inject
 	ObsidianLoaderUI::show_loader = true;
 	ObsidianLoaderUI::current_stage = ObsidianLoaderUI::STAGE_IDLE;
 	ObsidianLoaderUI::progress = 0.0f;

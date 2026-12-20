@@ -1742,15 +1742,16 @@ namespace Menu
 		return it->second;
 	}
 
-	static ImU32 nl_custom_accent = IM_COL32(75, 126, 255, 255);
+	int nl_custom_accent = (int)IM_COL32(75, 126, 255, 255);
 
 	static NLPalette GetNLPalette(int mode)
 	{
 		NLPalette p = {};
-		const int ar = (nl_custom_accent >> IM_COL32_R_SHIFT) & 0xFF;
-		const int ag = (nl_custom_accent >> IM_COL32_G_SHIFT) & 0xFF;
-		const int ab = (nl_custom_accent >> IM_COL32_B_SHIFT) & 0xFF;
-		p.accent        = nl_custom_accent;
+		const ImU32 accent_u = (ImU32)nl_custom_accent;
+		const int ar = (int)((accent_u >> IM_COL32_R_SHIFT) & 0xFF);
+		const int ag = (int)((accent_u >> IM_COL32_G_SHIFT) & 0xFF);
+		const int ab = (int)((accent_u >> IM_COL32_B_SHIFT) & 0xFF);
+		p.accent        = accent_u;
 		p.accent_bright = IM_COL32(std::min(255, ar + 26), std::min(255, ag + 38), std::min(255, ab + 12), 255);
 		p.accent_v      = ImVec4(ar / 255.0f, ag / 255.0f, ab / 255.0f, 1.0f);
 
@@ -4377,7 +4378,7 @@ namespace Menu
 			NLGetBind("NLG_Msc_CircleStrafe", "Circle Strafe", &sets->misc.circle_strafe_bind);
 			NLGetBind("NLG_Msc_EdgeJump", "Edge Jump", &sets->misc.edge_jump_bind);
 			NLGetBind("NLG_Msc_AutoPeek", "Auto Peek", &sets->misc.auto_peek_bind);
-			NLGetBind("NLG_Rage_AADisable", "Disable AA", &sets->rage.aa_disable_bind);
+			NLGetBind("NLG_Rage_AA", "Disable AA", &sets->rage.aa_disable_bind);
 		}
 
 		// Sync Menu::is_binding_key so global shortcuts in preview_mac.cpp don't fire while binding
@@ -5457,11 +5458,11 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 						ImGui::SetCursorScreenPos(sp);
 						ImGui::PushID(900 + i);
 						if (ImGui::InvisibleButton("##sw", ImVec2(sw, sw)))
-							nl_custom_accent = swatches[i];
+							nl_custom_accent = (int)swatches[i];
 						bool hov = ImGui::IsItemHovered();
 						ImGui::PopID();
 						pdl->AddRectFilled(sp, ImVec2(sp.x + sw, sp.y + sw), swatches[i], 5.5f);
-						if (nl_custom_accent == swatches[i])
+						if ((ImU32)nl_custom_accent == swatches[i])
 							pdl->AddRect(ImVec2(sp.x - 1.5f, sp.y - 1.5f), ImVec2(sp.x + sw + 1.5f, sp.y + sw + 1.5f), p.text, 6.5f, 0, 1.5f);
 						else if (hov)
 							pdl->AddRect(ImVec2(sp.x - 1.0f, sp.y - 1.0f), ImVec2(sp.x + sw + 1.0f, sp.y + sw + 1.0f), p.accent_bright, 6.0f, 0, 1.1f);
@@ -5470,9 +5471,10 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 
 				// Custom Accent Color picker + live #RRGGBB hex
 				{
-					int ar = (nl_custom_accent >> IM_COL32_R_SHIFT) & 0xFF;
-					int ag = (nl_custom_accent >> IM_COL32_G_SHIFT) & 0xFF;
-					int ab = (nl_custom_accent >> IM_COL32_B_SHIFT) & 0xFF;
+					const ImU32 accent_u = (ImU32)nl_custom_accent;
+					int ar = (int)((accent_u >> IM_COL32_R_SHIFT) & 0xFF);
+					int ag = (int)((accent_u >> IM_COL32_G_SHIFT) & 0xFF);
+					int ab = (int)((accent_u >> IM_COL32_B_SHIFT) & 0xFF);
 					float ac[3] = { ar / 255.0f, ag / 255.0f, ab / 255.0f };
 					pdl->AddText(ImGui::GetFont(), 11.0f, ImVec2(ap_pos.x + 14.0f, ap_pos.y + 169.0f), p.text_row, "Custom");
 					char hex[12];
@@ -5560,63 +5562,6 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 		ImGui::PopStyleVar(3);
 		ImGui::PopStyleColor(10);
 
-		// Optional floating Neverlose v4 Keybinds HUD panel (toggleable via toolbar "Binds" pill)
-		if (nl_show_binds_hud)
-		{
-			std::vector<const NLBindEntry*> shown;
-			for (const auto& bid : nl_bind_order)
-			{
-				const NLBindEntry& be = nl_bind_map[bid];
-				if (be.show_in_list && (NLBindKey(be) > 0 || be.mode == 2))
-					shown.push_back(&be);
-			}
-
-			const float kb_w = 228.0f;
-			const float kb_h = 38.0f + (shown.empty() ? 30.0f : (float)shown.size() * 26.0f + 6.0f);
-			ImGui::SetNextWindowPos(ImVec2(init_pos.x + shell_w + 18.0f, init_pos.y), ImGuiCond_FirstUseEver);
-			ImGui::SetNextWindowSize(ImVec2(kb_w, kb_h), ImGuiCond_Always);
-			ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
-			ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 11.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-			if (ImGui::Begin("Keybinds###NLv4KeybindsHUD", &nl_show_binds_hud, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse))
-			{
-				ImDrawList* kdl = ImGui::GetWindowDrawList();
-				ImVec2 kp = ImGui::GetWindowPos();
-				NLDrawFrostedGlass(kdl, kp, ImVec2(kb_w, kb_h), 11.0f, p.popup_bg, p.popup_border, p.is_light);
-				NLDrawGearIcon(kdl, ImVec2(kp.x + 17.0f, kp.y + 17.0f), p.accent);
-				kdl->AddText(ImVec2(kp.x + 29.0f, kp.y + 9.5f), p.text, "Keybinds");
-				kdl->AddLine(ImVec2(kp.x + 11.0f, kp.y + 33.0f), ImVec2(kp.x + kb_w - 11.0f, kp.y + 33.0f), p.divider, 1.0f);
-
-				if (shown.empty())
-				{
-					kdl->AddText(ImVec2(kp.x + 12.0f, kp.y + 42.0f), p.text_faint, "Click any gear icon to bind");
-				}
-				else
-				{
-					static const char* mtag[3] = { "hold", "togg", "on" };
-					float ry = kp.y + 39.0f;
-					for (const NLBindEntry* be : shown)
-					{
-						kdl->AddText(ImVec2(kp.x + 12.0f, ry + 3.0f), p.text_row, be->label.c_str());
-						const char* kn = (be->mode == 2 && NLBindKey(*be) <= 0) ? "ON" : NLKeyName(NLBindKey(*be));
-						char badge[32];
-						snprintf(badge, sizeof(badge), "%s [%s]", kn, mtag[std::max(0, std::min(2, be->mode))]);
-						ImVec2 bsz = ImGui::GetFont()->CalcTextSizeA(10.5f, FLT_MAX, 0.0f, badge);
-						float bw = bsz.x + 10.0f;
-						ImVec2 bmin(kp.x + kb_w - 11.0f - bw, ry + 2.0f);
-						kdl->AddRectFilled(bmin, ImVec2(bmin.x + bw, bmin.y + 18.0f), p.ctl, 4.5f);
-						kdl->AddRect(bmin, ImVec2(bmin.x + bw, bmin.y + 18.0f), p.ctl_border, 4.5f);
-						kdl->AddText(ImGui::GetFont(), 10.5f, ImVec2(bmin.x + 5.0f, bmin.y + (18.0f - bsz.y) * 0.5f), p.accent_bright, badge);
-						ry += 26.0f;
-					}
-				}
-			}
-			ImGui::End();
-			ImGui::PopStyleVar(2);
-			ImGui::PopStyleColor(2);
-		}
-
 		// Authentic draggable Neverlose v4 Planted Bomb Timer HUD Card
 		if (sets->visuals.bomb_timer)
 		{
@@ -5671,6 +5616,69 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 		}
 	}
 
+	bool IsKeybindsHudEnabled() { return nl_show_binds_hud; }
+
+	void RenderKeybindsHud()
+	{
+		if (!nl_show_binds_hud) return;
+		NLPalette p = GetNLPalette(nl_surface_mode);
+		{
+			std::vector<const NLBindEntry*> shown;
+			for (const auto& bid : nl_bind_order)
+			{
+				const NLBindEntry& be = nl_bind_map[bid];
+				if (be.show_in_list && (NLBindKey(be) > 0 || be.mode == 2))
+					shown.push_back(&be);
+			}
+
+			const float kb_w = 228.0f;
+			const float kb_h = 38.0f + (shown.empty() ? 30.0f : (float)shown.size() * 26.0f + 6.0f);
+			ImGui::SetNextWindowPos(ImVec2(60.0f, 80.0f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowSize(ImVec2(kb_w, kb_h), ImGuiCond_Always);
+			ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0, 0, 0, 0));
+			ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 11.0f);
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+			if (ImGui::Begin("Keybinds###NLv4KeybindsHUD", &nl_show_binds_hud, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoCollapse))
+			{
+				ImDrawList* kdl = ImGui::GetWindowDrawList();
+				ImVec2 kp = ImGui::GetWindowPos();
+				NLDrawFrostedGlass(kdl, kp, ImVec2(kb_w, kb_h), 11.0f, p.popup_bg, p.popup_border, p.is_light);
+				NLDrawGearIcon(kdl, ImVec2(kp.x + 17.0f, kp.y + 17.0f), p.accent);
+				kdl->AddText(ImVec2(kp.x + 29.0f, kp.y + 9.5f), p.text, "Keybinds");
+				kdl->AddLine(ImVec2(kp.x + 11.0f, kp.y + 33.0f), ImVec2(kp.x + kb_w - 11.0f, kp.y + 33.0f), p.divider, 1.0f);
+
+				if (shown.empty())
+				{
+					kdl->AddText(ImVec2(kp.x + 12.0f, kp.y + 42.0f), p.text_faint, "Click any gear icon to bind");
+				}
+				else
+				{
+					static const char* mtag[3] = { "hold", "togg", "on" };
+					float ry = kp.y + 39.0f;
+					for (const NLBindEntry* be : shown)
+					{
+						kdl->AddText(ImVec2(kp.x + 12.0f, ry + 3.0f), p.text_row, be->label.c_str());
+						const char* kn = (be->mode == 2 && NLBindKey(*be) <= 0) ? "ON" : NLKeyName(NLBindKey(*be));
+						char badge[32];
+						snprintf(badge, sizeof(badge), "%s [%s]", kn, mtag[std::max(0, std::min(2, be->mode))]);
+						ImVec2 bsz = ImGui::GetFont()->CalcTextSizeA(10.5f, FLT_MAX, 0.0f, badge);
+						float bw = bsz.x + 10.0f;
+						ImVec2 bmin(kp.x + kb_w - 11.0f - bw, ry + 2.0f);
+						kdl->AddRectFilled(bmin, ImVec2(bmin.x + bw, bmin.y + 18.0f), p.ctl, 4.5f);
+						kdl->AddRect(bmin, ImVec2(bmin.x + bw, bmin.y + 18.0f), p.ctl_border, 4.5f);
+						kdl->AddText(ImGui::GetFont(), 10.5f, ImVec2(bmin.x + 5.0f, bmin.y + (18.0f - bsz.y) * 0.5f), p.accent_bright, badge);
+						ry += 26.0f;
+					}
+				}
+			}
+			ImGui::End();
+			ImGui::PopStyleVar(2);
+			ImGui::PopStyleColor(2);
+		}
+
+	}
+
 	void SetupStyle()
 	{
 		ApplyTheme(current_theme);
@@ -5707,5 +5715,14 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 			RenderNeverloseV4Layout();
 			break;
 		}
+		RenderKeybindsHud(); // hiển thị ở mọi layout (cả Gamesense)
+	}
+}
+
+namespace configs
+{
+	void sync_menu_key_after_config_load()
+	{
+		Menu::menu_toggle_vk = sets ? sets->menu.menu_key : Menu::menu_toggle_vk;
 	}
 }

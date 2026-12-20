@@ -21,8 +21,8 @@ namespace obj
 	inline int page[tab_max];
 	inline const char* name[tab_max] = { "legit", "visuals", "misc" };
 	inline const char* pages_legit[3] = { "main", "aimbot", "trigger" };
-	const char* pages_visuals[2] = { "main", "misc" };
-	const char* pages_misc[5] = { "main", "binds", "chams_colors", "esp_colors", "draw" };
+	inline const char* pages_visuals[2] = { "main", "misc" };
+	inline const char* pages_misc[5] = { "main", "binds", "chams_colors", "esp_colors", "draw" };
 	inline const char* hitbox[5] = { "head", "chest", "pelvis", "arms", "legs"};
 	inline const char* backtrack_style[4] = { "chams", "dots", "best", "last" };
 	inline const char* chams[3] = { "disabled", "default", "flat" };
@@ -43,7 +43,8 @@ namespace obj
 	inline const char* lag_mode[2] = { "default", "random" };
 	inline const char* draw_mode[2] = { "paint", "beam" };
 
-	inline int cur_x = 5, cur_y = 40, const menu_x = 360, const menu_y = 184, cont = tab_max;
+	inline int cur_x = 5, cur_y = 40, cont = tab_max;
+	inline constexpr int menu_x = 360, menu_y = 184;
 
 	inline bool in_range(int x, int y, int i, int z, int x1, int y1)
 	{
@@ -52,6 +53,7 @@ namespace obj
 
 	inline void on_open()
 	{
+		if (!sets) return;
 		static int stdelta[2];
 
 		if (!sets->info.hovered && sets->menu.cont_hovered == -1 && global::key[VK_LBUTTON] && in_range(sets->menu.x, sets->menu.y, global::mouse.x, global::mouse.y, sets->menu.x + menu_x, sets->menu.y + menu_y))
@@ -124,6 +126,7 @@ namespace obj
 
 	inline void create_tabs()
 	{
+		if (!sets) return;
 		for (int tab_id = legit; tab_id < tab_max; tab_id++)
 		{
 			color tab = sets->menu.cur_tab == tab_id ? color::opened_tab() : color::closed_tab();
@@ -164,12 +167,13 @@ namespace obj
 			}
 
 			prim::filled_box(x, sets->menu.y, x1, y, tab); // îñíîâà
-			font::draw(font::tab, tx, sets->menu.y + 15, text, DT_CENTER | DT_VCENTER, name[tab_id]);
+			font::draw(font::tab, tx, sets->menu.y + 15, text, DT_CENTER | DT_VCENTER, "%s", name[tab_id]);
 		}
 	}
 
 	inline void checkbox(int tab, const char* name, bool& value)
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 
@@ -187,7 +191,7 @@ namespace obj
 		int x = sets->menu.x + cur_x;
 		int y = sets->menu.y + cur_y;
 
-		rect size = font::size(font::cont, name);
+		rect size = font::size(font::cont, "%s", name);
 
 		if ((sets->menu.cont_hovered == -1 || sets->menu.cont_hovered == cont) && (
 			in_range(x, y, global::mouse.x, global::mouse.y, x + 8, y + 8) ||
@@ -211,7 +215,7 @@ namespace obj
 
 		prim::bordered_box(x - 1, y - 1, x + 9, y + 9, color::outline());
 		prim::filled_box(x, y, x + 8, y + 8, box);
-		font::draw(font::cont, x + 12, y + 3, text, DT_VCENTER, name);
+		font::draw(font::cont, x + 12, y + 3, text, DT_VCENTER, "%s", name);
 
 		cur_y += 14;
 	}
@@ -220,6 +224,7 @@ namespace obj
 	template< typename T >
 	inline void slider(int tab, const char* name, T& value, T pmin, T pmax, const char* print_type = "%i")
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 		if (pmax == pmin) return;
@@ -256,8 +261,8 @@ namespace obj
 		{
 			if (global::key[VK_LBUTTON])
 			{
-				T slider_value = (T)((T)global::mouse.x - (T)x);
-				value = pmin + (((float)slider_value / 90.f) * (pmax - pmin));
+				double slider_ratio = max(0.0, min(1.0, (double)(global::mouse.x - x) / 90.0));
+				value = (T)((double)pmin + slider_ratio * ((double)pmax - (double)pmin));
 			}
 			else sets->menu.cont_hovered = -1;
 		}
@@ -271,7 +276,7 @@ namespace obj
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
 		prim::filled_box(x, y, x1, y1, color::disabled());
 		prim::filled_box(x, y, x + fill_pos, y1, filled);
-		font::draw(font::cont, x1 + 5, y + 7, text, DT_VCENTER, name);
+		font::draw(font::cont, x1 + 5, y + 7, text, DT_VCENTER, "%s", name);
 		font::draw(font::cont, x_text, y + 7, text + 40, DT_CENTER | DT_VCENTER, print_type, value);
 
 		cur_y += 22;
@@ -279,6 +284,7 @@ namespace obj
 
 	/*void switcher(int tab, const char* name, string* value_name, int& value, int size)
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 
@@ -333,7 +339,7 @@ namespace obj
 		}
 
 		font::draw(font::cont, reverse ? dx : x, y, p_color, reverse ? NULL : DT_CENTER, p_value_name.c_str());
-		font::draw(font::cont, reverse ? x : dx, dy, p_color - 12, reverse ? NULL : DT_CENTER, name);
+		font::draw(font::cont, reverse ? x : dx, dy, p_color - 12, reverse ? NULL : DT_CENTER, "%s", name);
 
 		cur_y += (tsize.bottom * 2) + 4;
 
@@ -403,8 +409,14 @@ namespace obj
 
 		void on_draw()
 		{
-			if (sets->menu.cur_tab != tab)
+			if (!sets) return;
+			if (sets->menu.cur_tab != tab || size <= 0 || !names || (!value && !values) || x1 <= x)
 				return;
+			if (!selectable && value)
+			{
+				if (*value < 0) *value = 0;
+				if (*value >= size) *value = size - 1;
+			}
 
 			color background = color::disabled();
 			color text = color::text() + 40;
@@ -440,7 +452,7 @@ namespace obj
 						}
 						else if (!strstr(selected.c_str(), "etc"))
 						{
-							auto ssize = font::size(font::cont, (selected + names[value_id] + ", etc").c_str());
+							auto ssize = font::size(font::cont, "%s", (selected + names[value_id] + ", etc").c_str());
 
 							selected += ", ";
 							if (ssize.right <= 85) selected += names[value_id];
@@ -488,7 +500,7 @@ namespace obj
 
 				prim::filled_box(x, vy, x1, vy1, vbackground);
 				prim::bordered_box(x - 1, vy - 1, x1 + 1, vy1 + 1, color::outline());
-				font::draw(font::cont, x + 45, vy + 7, vtext, DT_CENTER | DT_VCENTER, names[value_id]);
+				font::draw(font::cont, x + 45, vy + 7, vtext, DT_CENTER | DT_VCENTER, "%s", names[value_id]);
 			}
 
 			if (sets->menu.cont_hovered != p_cont)
@@ -499,14 +511,14 @@ namespace obj
 				if (selected.empty()) selected = "nothing";
 				prim::filled_box(x, y, x1, y1, background);
 				prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
-				font::draw(font::cont, x + 45, y + 7, text, DT_CENTER | DT_VCENTER, selectable ? selected.c_str() : names[*value]);
+				font::draw(font::cont, x + 45, y + 7, text, DT_CENTER | DT_VCENTER, "%s", selectable ? selected.c_str() : names[*value]);
 			}
 			else if (!in_range(x, y, global::mouse.x, global::mouse.y, x + 90, y + (15 * ((size - 1) + 1))) && key_click)
 			{
 				sets->menu.cont_hovered = -1;
 			}
 
-			font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, name);
+			font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, "%s", name);
 		}
 
 	private:
@@ -517,6 +529,7 @@ namespace obj
 
 	/*void combo(int tab, const char* name, const char** names, int& value, int size)
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 
@@ -576,17 +589,17 @@ namespace obj
 
 				prim::filled_box(x, vy, x1, vy1, vbackground);
 				prim::bordered_box(x - 1, vy - 1, x1 + 1, vy1 + 1, color::outline());
-				font::draw(font::cont, x + 45, vy + 7, vtext, DT_CENTER | DT_VCENTER, names[value_id]);
+				font::draw(font::cont, x + 45, vy + 7, vtext, DT_CENTER | DT_VCENTER, "%s", names[value_id]);
 			}
 		}
 		else
 		{
 			prim::filled_box(x, y, x1, y1, background);
 			prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
-			font::draw(font::cont, x + 45, y + 7, text, DT_CENTER | DT_VCENTER, names[value]);
+			font::draw(font::cont, x + 45, y + 7, text, DT_CENTER | DT_VCENTER, "%s", names[value]);
 		}
 
-		font::draw(font::cont, x + 95, y + 7, color::text(), DT_VCENTER, name);
+		font::draw(font::cont, x + 95, y + 7, color::text(), DT_VCENTER, "%s", name);
 
 		cur_y += 19;
 
@@ -599,6 +612,7 @@ namespace obj
 
 	inline bool button(int tab, const char* name, int p_x, int p_y, int width, int height)
 	{
+		if (!sets) return false;
 		if (tab != -1 && tab != sets->menu.cur_tab) return false;
 
 		cont++;
@@ -634,13 +648,14 @@ namespace obj
 
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
 		prim::filled_box(x, y, x1, y1, background);
-		font::draw(font::cont, x + (width / 2), y + (height / 2), text, DT_CENTER | DT_VCENTER, name);
+		font::draw(font::cont, x + (width / 2), y + (height / 2), text, DT_CENTER | DT_VCENTER, "%s", name);
 
 		return value;
 	}
 
 	inline void keybinder(int tab, const char* name, bind_t& value)
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 
@@ -667,7 +682,7 @@ namespace obj
 		const char* keyname = "";
 
 		if (sets->menu.cont_hovered == cont) keyname = "press any key";
-		else if (value.key > 0) keyname = keynames[value.key];
+		else if (value.key > 0 && value.key < 255 && keynames[value.key]) keyname = keynames[value.key];
 		else keyname = "no bind";
 
 		if ((sets->menu.cont_hovered == -1 || sets->menu.cont_hovered == cont) && in_range(x, y, global::mouse.x, global::mouse.y, x1, y1))
@@ -710,7 +725,7 @@ namespace obj
 
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
 		prim::filled_box(x, y, x1, y1, background);
-		const char* key_label = (value.key > 0 && value.key < 255 && keynames[value.key]) ? keynames[value.key] : "no bind";
+		const char* key_label = (sets->menu.cont_hovered == cont) ? "press any key" : ((value.key > 0 && value.key < 255 && keynames[value.key]) ? keynames[value.key] : "no bind");
 		font::draw(font::cont, x + 45, y + 7, selected, DT_CENTER | DT_VCENTER, "%s", key_label);
 		font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, "%s", name);
 
@@ -719,6 +734,7 @@ namespace obj
 
 	inline int pageswitcher(int tab, const char** names, int size, int p_x, int p_y)
 	{
+		if (!sets) return -1;
 		if (tab < 0 || tab >= tab_max || tab != sets->menu.cur_tab || size <= 0 || !names) return -1;
 		if (page[tab] < 0) page[tab] = 0;
 		if (page[tab] >= size) page[tab] = size - 1;
@@ -741,7 +757,7 @@ namespace obj
 			color += 20;
 		}
 		
-		font::draw(font::cont, x - 3, y + 7, color, DT_VCENTER | DT_RIGHT, str(LM_VER + " " + str(names[page[tab]])).c_str());
+		font::draw(font::cont, x - 3, y + 7, color, DT_VCENTER | DT_RIGHT, "%s", str(LM_VER + " " + str(names[page[tab]])).c_str());
 		font::draw(font::cont, x + 37, y + 7, color, DT_VCENTER | DT_CENTER, "%i / %i", page[tab] + 1, size);
 
 		return page[tab];
@@ -749,6 +765,7 @@ namespace obj
 
 	inline void rgb(int tab, const char* name, color& value)
 	{
+		if (!sets) return;
 		if (sets->menu.cur_tab != tab)
 			return;
 
@@ -771,7 +788,7 @@ namespace obj
 
 		prim::bordered_box(x - 1, y - 1, x1 + 1, y1 + 1, color::outline());
 		prim::filled_box(x, y, x1, y1, value);
-		font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, name);
+		font::draw(font::cont, x1 + 5, y + 7, color::text(), DT_VCENTER, "%s", name);
 
 		cur_y += 22;
 	}

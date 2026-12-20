@@ -3,6 +3,7 @@
 #include "../sdk/game_defs.h"
 #include "../sdk/game_classes.h"
 #include "../core/settings.h"
+#include "../features/legit_aimbot.h"
 #include "surface_draw.h"
 #include "d3d_render.h"
 namespace events
@@ -178,6 +179,7 @@ namespace events
 
 		inline void on_fire_event(igameevent* event, const char* name)
 		{
+			if (!event || !name) return;
 			if (strcmp(name, "bomb_planted") == 0) {
 				planted = true;
 				explosion_time = 0.f;
@@ -219,6 +221,7 @@ namespace events
 
 	inline void on_fire_event(igameevent* event, const char* name)
 	{
+		if (!event || !name) return;
 		if (strcmp(name, "round_start") == 0)
 		{
 			hitmarker::killstreak = 0;

@@ -3,6 +3,8 @@
 #include "../core/types.h"
 #include "../core/logger.h"
 #include "../core/color.h"
+#include "../core/state.h"
+#include "../sdk/game_core.h"
 namespace d3d
 {
 	inline IDirect3DDevice9* device = nullptr;

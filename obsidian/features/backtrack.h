@@ -22,6 +22,7 @@ namespace legit
 	namespace backtrack
 	{
 		inline constexpr int kMaxTicks = 32;
+		inline std::recursive_mutex bt_mutex; // bảo vệ records/best_record giữa game thread & render thread
 		inline vector<int> points;
 
 		struct cvecint
@@ -133,7 +134,7 @@ namespace legit
 
 					bool visible = this->is_visible(entity, p_point.vector);
 					bool penetrable = false;
-					if (check_penetration && !visible)
+					if (check_penetration && !visible && global::weapon)
 					{
 						weaponinfo_t w;
 						get_weapon_info(global::weapon->get_weaponid(), global::weapon->is_silenced(), w);
@@ -206,6 +207,7 @@ namespace legit
 
 		inline void clear_player(int id)
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (id < 0 || id >= 65) return;
 			for (int t = 0; t < kMaxTicks; t++)
 			{
@@ -219,6 +221,7 @@ namespace legit
 
 		inline void clear_all()
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			for (int id = 0; id < 65; id++)
 				clear_player(id);
 		}
@@ -251,6 +254,7 @@ namespace legit
 
 		void add(int id, centity* entity, vector<cvecint> p_points, cvector origin, matrix3x4_t* matrix = nullptr)
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (id < 0 || id >= 65 || !global::cmd || !entity || !sets || sets->legit.backtrack.ticks <= 0) return;
 			if (!_globals || _globals->interval_per_tick <= 0.0f) return;
 			int max_t = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
@@ -266,6 +270,7 @@ namespace legit
 
 		void start()
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (sets->legit.backtrack.enabled && !sets->misc.antismac)
 			{
 				misc::set_points(points, sets->legit.backtrack.hitbox);
@@ -277,6 +282,7 @@ namespace legit
 
 		void find(int id, centity* entity, cvector eye_pos, qangle viewangle)
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (id < 0 || id >= 65 || !global::cmd || !global::weapon || !entity || !sets || sets->legit.backtrack.ticks <= 0) return;
 			int max_t = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
 			// records được ghi theo slot = rec_tick % kMaxTicks, quét đủ slot rồi lọc theo ticks
@@ -306,6 +312,7 @@ namespace legit
 					continue;
 				}
 
+				if (!global::local) continue;
 				if (global::weapon->get_weaponid() == weapon_knife)
 				{
 					auto distance = cvector(global::local->get_origin() - record->origin).Length2D();
@@ -368,6 +375,7 @@ namespace legit
 
 		void loop(int id, centity* entity, matrix3x4_t hitbox_matrix[128])
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (!sets->legit.backtrack.enabled || points.empty() || sets->misc.antismac)
 				return;
 
@@ -402,6 +410,7 @@ namespace legit
 
 		void end()//ïèñüêà
 		{
+			std::lock_guard<std::recursive_mutex> lk(bt_mutex);
 			if (!sets->legit.backtrack.enabled || points.empty() || sets->misc.antismac)
 			{
 				draw = false;

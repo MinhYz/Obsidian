@@ -105,7 +105,7 @@ namespace offsets
 
 	inline dword get_offset(const char* table_name, const char* property_name)
 	{
-		if (tables.empty())
+		if (!table_name || !property_name || tables.empty())
 			return 0x0;
 
 		RecvTable* p_table = NULL;

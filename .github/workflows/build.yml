@@ -32,19 +32,25 @@ jobs:
             Write-Host "[+] Found local installer $localInstaller in repository! Using local file..."
             Copy-Item $localInstaller $targetInstaller -Force
           } else {
-            Write-Host "[+] Local installer not found. Downloading DirectX SDK directly from Microsoft Download Center..."
+            Write-Host "[+] Downloading DirectX SDK June 2010..."
             $url = "https://download.microsoft.com/download/A/E/7/AE743F1F-632B-4809-87A9-AA1BB3458E31/DXSDK_Jun10.exe"
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
             (New-Object System.Net.WebClient).DownloadFile($url, $targetInstaller)
           }
-          Write-Host "[+] Installing DirectX SDK silently..."
-          $proc = Start-Process -FilePath $targetInstaller -ArgumentList "/U /F" -Wait -PassThru
-          Write-Host "[+] DirectX SDK installer exit code: $($proc.ExitCode)"
-          if ($proc.ExitCode -ne 0 -and $proc.ExitCode -ne 3010) {
-            Write-Error "DirectX SDK installation failed with exit code $($proc.ExitCode)"
-            exit 1
-          }
-          Write-Host "[+] DirectX SDK installed successfully!"
+          # The legacy installer often fails silently on newer Windows runners; extract Include + x86 Lib directly with 7z
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          $dest = "$env:RUNNER_TEMP\DXSDK"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          & $sevenZip x $targetInstaller "-o$dest" "DXSDK/Include" "DXSDK/Lib/x86" -y | Out-Null
+          $root = Join-Path $dest "DXSDK"
+          $header = Join-Path $root "Include\d3dx9.h"
+          $lib = Join-Path $root "Lib\x86\d3dx9.lib"
+          if (-not (Test-Path $header)) { throw "d3dx9.h not found after extraction: $header" }
+          if (-not (Test-Path $lib)) { throw "d3dx9.lib not found after extraction: $lib" }
+          $env:DXSDK_DIR = "$root\"
+          "DXSDK_DIR=$env:DXSDK_DIR" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "[+] DXSDK ready: $env:DXSDK_DIR"
 
       - name: Build Solution (obsidian.sln)
         run: msbuild obsidian.sln /p:Configuration=Release /p:Platform=Win32 /m

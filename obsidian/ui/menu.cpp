@@ -2648,7 +2648,7 @@ namespace Menu
 			if (act)
 			{
 				float frac = (ImGui::GetIO().MousePos.x - ts.x) / seg_w;
-				frac = std::max(0.0f, std::min(1.0f, frac));
+				frac = (std::max)(0.0f, (std::min)(1.0f, frac));
 				int nv = (int)(frac * 255.0f + 0.5f);
 				if (nv != *fields[i]) { *fields[i] = nv; changed = true; }
 			}
@@ -2831,7 +2831,7 @@ namespace Menu
 		if (active)
 		{
 			float frac = (ImGui::GetIO().MousePos.x - track_start.x) / track_w;
-			frac = std::max(0.0f, std::min(1.0f, frac));
+			frac = (std::max)(0.0f, (std::min)(1.0f, frac));
 			*v = vmin + frac * (vmax - vmin);
 			changed = true;
 		}

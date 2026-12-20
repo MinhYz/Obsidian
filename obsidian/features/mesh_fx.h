@@ -82,16 +82,16 @@ namespace meshfx
 		const float L1x = 0.4517f, L1y = 0.5913f, L1z = 0.6980f; // normalize(0.55, 0.72, 0.85)
 		const float L2x = -0.7867f, L2y = 0.3530f, L2z = -0.5244f; // normalize(-0.78, 0.35, -0.52)
 		const float L3x = -0.2611f, L3y = -0.2089f, L3z = 0.9401f; // normalize(-0.25, -0.20, 0.90)
-		const float diff1 = std::max(dot3(nx, ny, nz, L1x, L1y, L1z), 0.0f);
-		const float diff2 = std::max(dot3(nx, ny, nz, L2x, L2y, L2z), 0.0f);
-		const float diff3 = std::max(dot3(nx, ny, nz, L3x, L3y, L3z), 0.0f);
-		const float ndotv = std::max(0.0f, std::min(1.0f, nz));
+		const float diff1 = (std::max)(dot3(nx, ny, nz, L1x, L1y, L1z), 0.0f);
+		const float diff2 = (std::max)(dot3(nx, ny, nz, L2x, L2y, L2z), 0.0f);
+		const float diff3 = (std::max)(dot3(nx, ny, nz, L3x, L3y, L3z), 0.0f);
+		const float ndotv = (std::max)(0.0f, (std::min)(1.0f, nz));
 		const float fres = powf(1.0f - ndotv, 2.4f);
 		// H = normalize(L1 + V)
 		float hx = L1x, hy = L1y, hz = L1z + 1.0f;
 		float hl = sqrtf(hx * hx + hy * hy + hz * hz);
 		if (hl > 1e-5f) { hx /= hl; hy /= hl; hz /= hl; }
-		const float spec = powf(std::max(dot3(nx, ny, nz, hx, hy, hz), 0.0f), 28.0f);
+		const float spec = powf((std::max)(dot3(nx, ny, nz, hx, hy, hz), 0.0f), 28.0f);
 		const float hemi = ny * 0.5f + 0.5f;
 
 		const float amb = 0.36f + 0.18f * hemi;
@@ -102,9 +102,9 @@ namespace meshfx
 		r += (cr + (1.0f - cr) * 0.28f) * rimk + spec * 0.05f;
 		g += (cg + (1.0f - cg) * 0.28f) * rimk + spec * 0.05f;
 		b += (cb + (1.0f - cb) * 0.28f) * rimk + spec * 0.05f;
-		const int ir = (int)(std::max(0.0f, std::min(1.0f, r)) * 255.0f + 0.5f);
-		const int ig = (int)(std::max(0.0f, std::min(1.0f, g)) * 255.0f + 0.5f);
-		const int ib = (int)(std::max(0.0f, std::min(1.0f, b)) * 255.0f + 0.5f);
+		const int ir = (int)((std::max)(0.0f, (std::min)(1.0f, r)) * 255.0f + 0.5f);
+		const int ig = (int)((std::max)(0.0f, (std::min)(1.0f, g)) * 255.0f + 0.5f);
+		const int ib = (int)((std::max)(0.0f, (std::min)(1.0f, b)) * 255.0f + 0.5f);
 		return IM_COL32(ir, ig, ib, 255);
 	}
 
@@ -217,9 +217,9 @@ namespace meshfx
 			}
 			else if (style == 2 || style == 8)
 			{
-				cr = std::min(1.0f, cr * 1.18f + 0.12f);
-				cg = std::min(1.0f, cg * 1.18f + 0.12f);
-				cb = std::min(1.0f, cb * 1.18f + 0.12f);
+				cr = (std::min)(1.0f, cr * 1.18f + 0.12f);
+				cg = (std::min)(1.0f, cg * 1.18f + 0.12f);
+				cb = (std::min)(1.0f, cb * 1.18f + 0.12f);
 			}
 
 			float ax, ay, az, bx, by, bz, cx, cy, cz;
@@ -277,7 +277,7 @@ namespace meshfx
 		const float rad = sets->visuals.magic_circle_size * 0.72f + 13.0f;
 		const color mc = sets->visuals.magic_circle_color;
 		const ImU32 rc = IM_COL32(mc.r, mc.g, mc.b, 235);
-		const ImU32 rc2 = IM_COL32(std::min(255, mc.r + 50), std::min(255, mc.g + 50), std::min(255, mc.b + 50), 190);
+		const ImU32 rc2 = IM_COL32((std::min)(255, mc.r + 50), (std::min)(255, mc.g + 50), (std::min)(255, mc.b + 50), 190);
 		const ImU32 rg = IM_COL32(mc.r, mc.g, mc.b, 42);
 		const cvector c = e->get_abs_origin() + cvector(0.0f, 0.0f, 1.0f);
 

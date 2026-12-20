@@ -2,6 +2,9 @@
 #define _CRT_SECURE_NO_WARNINGS
 #endif
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 #include <tlhelp32.h>
 #include <psapi.h>
@@ -18,6 +21,8 @@
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx9.h"
 #include "../ui/loader_ui.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")

@@ -339,7 +339,7 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 		}
 	}
 
-	LogTrace("[+] Found game window (Valve001): 0x" + std::to_string((DWORD_PTR)global::window));
+	LogTrace("[+] Found game window (Valve001): 0x" + std::to_string((DWORD_PTR)global::window.load()));
 
 	try {
 		LogTrace("[1/5] Capturing Source Engine Interfaces...");

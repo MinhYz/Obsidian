@@ -606,8 +606,8 @@ namespace rage
 				const float bad_steps[] = { 30.0f, 45.0f, 60.0f, 72.0f, 90.0f, 120.0f, 180.0f };
 				for (float b : bad_steps)
 				{
-					float near = roundf(step / b) * b;
-					if (fabsf(step - near) < 1.5f) { step = near + 7.3f; break; }
+					float near_step = roundf(step / b) * b;
+					if (fabsf(step - near_step) < 1.5f) { step = near_step + 7.3f; break; }
 				}
 				spin_angle += step;
 				spin_angle = remainderf(spin_angle, 360.0f);

@@ -2609,27 +2609,56 @@ namespace Menu
 		return pressed;
 	}
 
+	// Màu trong gear popup: swatch + hex + 3 thanh R/G/B kéo trực tiếp (không dùng nested popup
+	// của ColorEdit3 vì picker lồng trong BeginPopup dễ bị đóng/không nhận click -> đổi màu không ăn).
 	static bool NLPopupColor(const char* label, color& col, const NLPalette& p)
 	{
 		ImDrawList* dl = ImGui::GetWindowDrawList();
 		const float pad_x = 14.0f;
-		const float row_h = 34.0f;
-		float ry = NLPopupNextRow(row_h);
-		ImVec2 lsz = ImGui::CalcTextSize(label);
-		dl->AddText(ImVec2(nl_pop.origin.x + pad_x, ry + (row_h - lsz.y) * 0.5f), p.text_row, label);
+		const float row_h = 50.0f;
+		const float ry = NLPopupNextRow(row_h);
+		const float inner_w = nl_pop.width - pad_x * 2.0f;
 
-		// Subtle #RRGGBB hex readout to the left of the color dot
+		dl->AddText(ImVec2(nl_pop.origin.x + pad_x, ry + 6.0f), p.text_row, label);
+
+		// hex readout + swatch
 		char hbuf[16];
 		snprintf(hbuf, sizeof(hbuf), "#%02X%02X%02X", col.r, col.g, col.b);
 		ImVec2 hsz = ImGui::GetFont()->CalcTextSizeA(10.5f, FLT_MAX, 0.0f, hbuf);
-		float dot_x = nl_pop.origin.x + nl_pop.width - pad_x - 18.0f;
-		dl->AddText(ImGui::GetFont(), 10.5f, ImVec2(dot_x - 8.0f - hsz.x, ry + (row_h - hsz.y) * 0.5f), p.text_faint, hbuf);
+		ImVec2 sw0(nl_pop.origin.x + nl_pop.width - pad_x - 16.0f, ry + 5.0f);
+		dl->AddRectFilled(sw0, ImVec2(sw0.x + 16.0f, sw0.y + 16.0f), IM_COL32(col.r, col.g, col.b, 255), 4.0f);
+		dl->AddRect(sw0, ImVec2(sw0.x + 16.0f, sw0.y + 16.0f), IM_COL32(0, 0, 0, 100), 4.0f);
+		dl->AddText(ImGui::GetFont(), 10.5f, ImVec2(sw0.x - 8.0f - hsz.x, ry + 7.5f), p.text_faint, hbuf);
 
-		ImGui::SetCursorScreenPos(ImVec2(dot_x, ry + (row_h - 17.0f) * 0.5f));
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-		bool ch = NLColorDot((std::string("##nlpcol_") + label).c_str(), col, p);
-		ImGui::PopStyleVar();
-		return ch;
+		bool changed = false;
+		int* fields[3] = { &col.r, &col.g, &col.b };
+		const char* comps[3] = { "R", "G", "B" };
+		const ImU32 bars[3] = { IM_COL32(255, 82, 82, 255), IM_COL32(82, 232, 120, 255), IM_COL32(96, 152, 255, 255) };
+		const float seg_w = (inner_w - 16.0f) / 3.0f;
+		for (int i = 0; i < 3; i++)
+		{
+			ImVec2 ts(nl_pop.origin.x + pad_x + i * (seg_w + 8.0f), ry + 27.0f);
+			ImGui::SetCursorScreenPos(ImVec2(ts.x, ts.y - 4.0f));
+			ImGui::PushID(label);
+			ImGui::PushID(i);
+			ImGui::InvisibleButton("##nlrgb", ImVec2(seg_w, 22.0f));
+			bool act = ImGui::IsItemActive();
+			ImGui::PopID();
+			ImGui::PopID();
+			if (act)
+			{
+				float frac = (ImGui::GetIO().MousePos.x - ts.x) / seg_w;
+				frac = std::max(0.0f, std::min(1.0f, frac));
+				int nv = (int)(frac * 255.0f + 0.5f);
+				if (nv != *fields[i]) { *fields[i] = nv; changed = true; }
+			}
+			float tf = (float)(*fields[i]) / 255.0f;
+			dl->AddRectFilled(ts, ImVec2(ts.x + seg_w, ts.y + 5.0f), p.rail_off, 2.5f);
+			dl->AddRectFilled(ts, ImVec2(ts.x + seg_w * tf, ts.y + 5.0f), bars[i], 2.5f);
+			dl->AddCircleFilled(ImVec2(ts.x + seg_w * tf, ts.y + 2.5f), 4.2f, bars[i], 12);
+			dl->AddText(ImGui::GetFont(), 9.5f, ImVec2(ts.x, ts.y + 8.0f), p.text_faint, comps[i]);
+		}
+		return changed;
 	}
 
 	static bool NLPopupSliderFloat(const char* label, float* v, float vmin, float vmax, const char* fmt, const NLPalette& p)
@@ -4851,13 +4880,12 @@ namespace Menu
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 4);
+				// No Spread tạm ẩn: chưa có công thức bù spread đúng cho CS:S v92 (toggle cũ không có tác dụng)
+				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 3);
 				NLToggleRow("No Recoil", &sets->rage.no_recoil, p, nullptr, "NLG_Rage_NoRecoil");
-				NLToggleRow("No Spread", &sets->rage.no_spread, p, nullptr, "NLG_Rage_NoSpread");
 				NLToggleRow("Auto Stop", &sets->rage.autostop, p, nullptr, "NLG_Rage_AutoStop");
 				NLToggleRow("Auto Scope", &sets->rage.autoscope, p, nullptr, "NLG_Rage_AutoScope");
 				if (NLBeginGearPopup("NLG_Rage_NoRecoil", "No Recoil", p)) NLEndGearPopup();
-				if (NLBeginGearPopup("NLG_Rage_NoSpread", "No Spread", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_AutoStop", "Auto Stop", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_AutoScope", "Auto Scope", p)) NLEndGearPopup();
 				NLEndCard();

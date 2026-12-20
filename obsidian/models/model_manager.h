@@ -4,6 +4,7 @@
 #include "../sdk/game_classes.h"
 #include "../sdk/model_defs.h"
 #include "../core/settings.h"
+#include "../core/chams_modes.h"
 #include "../features/backtrack.h"
 #include "model_assets.h"
 //ofstream myfile;
@@ -91,29 +92,28 @@ namespace models
 				fabsf(model_color[2] - fcolor[2]) > 0.001f;
 			if (color_diff)
 				_render_view->set_color_modulation(fcolor);
-			if (fcolor[3] != alpha)
+			if (fabsf(fcolor[3] * base_alpha - alpha) > 0.001f)
 				_render_view->set_blend(fcolor[3] * base_alpha);
 
-			if (material && !material->is_error_material())
-				_model_render->forced_material_override(material);
+			// material == nullptr: dùng texture/material gốc của model (mode CS:S Textured)
+			if (_model_render)
+				_model_render->forced_material_override(material && !material->is_error_material() ? material : nullptr);
 		}
 
 		namespace players
 		{
 			void run(imaterial* model_material, centity* entity, const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
 			{
-				color invis = entity->get_team() != global::local->get_team() ? color::disabled().with_alpha(sets->visuals.chams_style[2] ? 160 : 255) : color::background().with_alpha(sets->visuals.chams_style[2] ? 160 : 255);
-				color vis = entity->get_team() == 2 ?
-					sets->visuals.chams_t.with_alpha(sets->visuals.chams_style[2] ? 180 : 255) :
-					sets->visuals.chams_ct.with_alpha(sets->visuals.chams_style[2] ? 180 : 255);
-				/*205, 44, 13*//*70, 130, 180*/
-// glow
-				/*if (sets->visuals.chams_style[3])
-				{
-					apply_chams(materials[1][1][1][0], color(130, 200, 80));
+				const int cmode = sets->visuals.chams;
+				const float now = global::realtime;
+				const bool is_t = (entity->get_team() == 2);
+				color base = (is_t ? sets->visuals.chams_t : sets->visuals.chams_ct)
+					.with_alpha(sets->visuals.chams_style[2] ? 180 : 255);
 
-					draw_execute(state, p_info, p_custom_bone_to_world);
-				}*/
+				// Cùng bảng mode/màu với preview (core/chams_modes.h)
+				color vis = chams_modes::color_for_mode(cmode, base, now);
+				color invis = chams_modes::xqz_color_for_mode(cmode, base, now)
+					.with_alpha(sets->visuals.chams_style[2] ? 160 : 255);
 
 				crecord record;
 				crecord best_record; // snapshot an toàn dưới mutex
@@ -133,16 +133,18 @@ namespace models
 					}
 				}
 
-				// Map đủ 10 mode menu -> 3 thuộc tính material (flat / wireframe / shine)
-				const int cmode = sets->visuals.chams;
-				bool is_flat = (cmode == 1 || cmode == 3 || cmode == 5);
-				bool is_wireframe = (cmode == 8);
-				bool is_shine = (cmode == 2 || cmode == 6 || cmode == 7 || cmode == 9 || cmode == 10);
+				// Map 10 mode menu -> material kind giống bảng chung chams_modes
+				const int kind = chams_modes::material_for_mode(cmode);
+				const bool is_wireframe = (kind == chams_modes::mat_wireframe);
+				const bool is_flat = (kind == chams_modes::mat_flat) || is_wireframe;
+				const bool is_shine = (kind == chams_modes::mat_shine);
+				const bool is_textured = (kind == chams_modes::mat_textured);
 				int flat_idx = is_flat ? 1 : 0;
-				int shine_idx = is_shine ? 1 : (sets->visuals.chams_style[1] ? 1 : 0);
+				int shine_idx = is_shine ? 1 : ((!is_textured && sets->visuals.chams_style[1]) ? 1 : 0);
 
-				imaterial* invis_mat = materials[1][flat_idx][shine_idx];
-				imaterial* vis_mat = materials[0][flat_idx][shine_idx];
+				imaterial* invis_mat = is_textured ? materials[1][1][0] : materials[1][flat_idx][shine_idx];
+				imaterial* vis_mat = is_textured ? nullptr : materials[0][flat_idx][shine_idx];
+				imaterial* bt_vis_mat = vis_mat ? vis_mat : materials[0][1][0];
 
 				if (vis_mat)
 				{
@@ -151,8 +153,8 @@ namespace models
 				}
 				if (invis_mat)
 				{
-					invis_mat->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, is_wireframe);
-					invis_mat->set_materialvar_flag(MATERIAL_VAR_FLAT, is_flat);
+					invis_mat->set_materialvar_flag(MATERIAL_VAR_WIREFRAME, is_wireframe && !is_textured);
+					invis_mat->set_materialvar_flag(MATERIAL_VAR_FLAT, is_flat && !is_textured);
 				}
 
 				//invis
@@ -182,18 +184,19 @@ namespace models
 				{					
 					if (sets->legit.backtrack.style[2] && best_record.is_valid(entity) && best_record.id == p_info.entity_index && best_record.have_matrix && best_record.hitbox_matrix && cvector(origin - best_record.origin).Length2D() > 1.f)
 					{
-						apply_chams(vis_mat, color(30, 255, 30, 140));
+						apply_chams(bt_vis_mat, color(30, 255, 30, 140));
 						draw_execute(state, p_info, best_record.hitbox_matrix);
 					}
 
 					if (record.is_valid(entity) && (record.id != best_record.id || record.tick != best_record.tick || !sets->legit.backtrack.style[2]) && sets->legit.backtrack.style[3] && record.have_matrix && record.hitbox_matrix && cvector(origin - record.origin).Length2D() > 1.f)
 					{
-						apply_chams(vis_mat, color(255, 167, 25, 100));
+						apply_chams(bt_vis_mat, color(255, 167, 25, 100));
 						draw_execute(state, p_info, record.hitbox_matrix);
 					}
 				}
 
-				if (vis_mat) apply_chams(vis_mat, vis);
+				// vis_mat == nullptr (mode CS:S Textured): giữ texture gốc, chỉ modulate màu chams
+				apply_chams(vis_mat, vis);
 			}
 		}
 

@@ -55,18 +55,25 @@ namespace rage
 		return (unsigned int)(b0 & 0x7FFFFFFFu);
 	}
 
+	inline bool is_gun_weapon(cweapon* w)
+	{
+		if (!w) return false;
+		int id = w->get_weaponid();
+		return !(id == weapon_none || id == weapon_knife || id == weapon_c4 ||
+			id == weapon_he_grenade || id == weapon_flashbang || id == weapon_smoke_grenade);
+	}
+
+	// Chỉ dùng để quyết định có bấm IN_ATTACK (autoshoot) — KHÔNG dùng để chặn tìm target / RCS.
 	inline bool can_shoot(cweapon* w)
 	{
-		if (!w || w->get_clip1() <= 0) return false;
-		int id = w->get_weaponid();
-		if (id == weapon_none || id == weapon_knife || id == weapon_c4 ||
-			id == weapon_he_grenade || id == weapon_flashbang || id == weapon_smoke_grenade)
-			return false;
+		if (!w || w->get_clip1() <= 0 || !is_gun_weapon(w)) return false;
 		if (w->is_reloading()) return false;
+		float tol = (_globals && _globals->interval_per_tick > 0.0005f) ? _globals->interval_per_tick * 0.5f : 0.008f;
+		float now = global::curtime + tol;
 		// m_flNextAttack của local player (server sẽ từ chối IN_ATTACK nếu còn cooldown)
-		if (global::local && global::local->valid() && global::local->get_next_attack() > global::curtime)
+		if (global::local && global::local->valid() && global::local->get_next_attack() > now)
 			return false;
-		return w->next_primary_attack() <= global::curtime;
+		return w->next_primary_attack() <= now;
 	}
 
 	inline float get_lerp_time()
@@ -158,7 +165,7 @@ namespace rage
 		if (!pCmd || !pLocal || !pLocal->valid()) return;
 
 		auto pWeapon = pLocal->get_weapon();
-		if (!can_shoot(pWeapon)) return;
+		if (!pWeapon || !is_gun_weapon(pWeapon) || pWeapon->get_clip1() <= 0) return;
 
 		if (!(pCmd->buttons & IN_ATTACK)) return;
 
@@ -190,7 +197,7 @@ namespace rage
 
 	inline bool magic_bullet(Vector orig_angles)
 	{
-		if (!sets->rage.enabled && !sets->rage.magic_bullet)
+		if (!sets->rage.enabled)
 			return false;
 
 		if (!global::cmd || !global::local || !global::local->valid() || !_ent_list || !_engine)
@@ -200,7 +207,8 @@ namespace rage
 			return false;
 
 		auto weapon = global::local->get_weapon();
-		if (!can_shoot(weapon))
+		// Chỉ cần có súng + còn đạn để aim; việc bấm cò (autoshoot) mới cần can_shoot()
+		if (!weapon || !is_gun_weapon(weapon) || weapon->get_clip1() <= 0)
 			return false;
 
 		int weap_id = weapon->get_weaponid();
@@ -379,11 +387,11 @@ namespace rage
 
 			// #25: ưu tiên hitbox thật từ studiohdr_t / mstudiobbox_t (đúng cho model custom)
 			{
+				const size_t cand_before = candidates.size();
 				centity::studiohitbox_t hbs[64];
 				int nhb = enemy->get_studio_hitboxes(matrix, hbs, 64);
 				if (nhb > 0)
 				{
-					used_studio_hitboxes = true;
 					for (int hi = 0; hi < nhb; hi++)
 					{
 						const centity::studiohitbox_t& hb = hbs[hi];
@@ -435,6 +443,9 @@ namespace rage
 						}
 					}
 				}
+				// Chỉ coi là "đã dùng studio hitbox" nếu thực sự thêm được candidate;
+				// nếu bị lọc hết (group/allow) thì fallback về hitbox theo bone như bản gốc.
+				used_studio_hitboxes = candidates.size() > cand_before;
 			}
 
 			if (!used_studio_hitboxes && !force_baim && hb_head_on)
@@ -652,7 +663,14 @@ namespace rage
 			normalize_angles(aim_angle);
 
 			global::cmd->viewangles = aim_angle;
-			global::cmd->buttons |= IN_ATTACK;
+
+			// Chỉ bấm cò khi: user đang tự giữ chuột, hoặc autoshoot và súng thực sự sẵn sàng bắn.
+			// Việc aim (set viewangles) phía trên KHÔNG phụ thuộc can_shoot().
+			const bool holding_attack = (global::cmd->buttons & IN_ATTACK) != 0;
+			if (holding_attack || (sets->rage.autoshoot && can_shoot(weapon)))
+				global::cmd->buttons |= IN_ATTACK;
+			else
+				global::cmd->buttons &= ~IN_ATTACK;
 
 			// Tôn trọng sets->rage.silent: nếu tắt silent thì cập nhật viewangles phía client
 			if (!sets->rage.silent && _engine)

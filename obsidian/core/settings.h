@@ -178,8 +178,8 @@ public:
 		bool chams_style[3] = { false, false, false };
 		bool other_chams[3] = { false, false, false };
 		bool other_style[5] = { false, false, false, false, false };
-		color chams_t = color(150, 255, 13);
-		color chams_ct = color(50, 255, 150);
+		color chams_t = color(75, 132, 255);   // khớp màu mặc định của preview (Neverlose Blue)
+		color chams_ct = color(80, 224, 232);
 		int crosshair = 0;
 		bool esp_filter[6] = { true, true, true, true, true, true };
 		bool esp_show[6] = { true, true, true, true, true, true };

@@ -13,6 +13,7 @@
 #include "../features/legit.h"
 #include "../models/model_manager.h"
 #include "../features/esp.h"
+#include "../features/mesh_fx.h"
 #include "../features/misc.h"
 #include "../features/ragebot.h"
 #include "events.h"
@@ -463,7 +464,12 @@ namespace hooks
 			if (ImGui::GetCurrentContext()) ImGui::GetIO().MouseDrawCursor = false;
 			SetCursor(LoadCursorA(nullptr, (const char*)32512)); // restore system arrow after software cursor
 		}
-		if (menu_is_open || binds_hud_on)
+		// 3D FX overlay (head accessory / wings / magic circle) vẽ bằng ImDrawList giống preview,
+		// nên cần chạy 1 frame ImGui kể cả khi menu đóng.
+		const bool fx_overlay_on = sets->visuals.enabled && _engine && _engine->in_game() &&
+			(sets->visuals.head_accessory > 0 || sets->visuals.energy_wings || sets->visuals.magic_circle);
+
+		if (menu_is_open || binds_hud_on || fx_overlay_on)
 		{
 			// Lưu/tắt/khôi phục render state để menu không bạc màu/cháy sáng trên map HDR
 			DWORD old_srgb = FALSE, old_colorwrite = 0, old_alpha = FALSE;
@@ -479,8 +485,11 @@ namespace hooks
 			ImGui_ImplWin32_NewFrame();
 			ImGui::NewFrame();
 
-			Menu::Render();
-			if (!menu_is_open) Menu::RenderKeybindsHud();
+			if (fx_overlay_on)
+				meshfx::render(ImGui::GetBackgroundDrawList());
+
+			if (menu_is_open) Menu::Render();
+			else if (binds_hud_on) Menu::RenderKeybindsHud();
 
 			ImGui::EndFrame();
 			ImGui::Render();
@@ -893,7 +902,13 @@ namespace hooks
 			if (_globals == nullptr)
 				_globals = interfaces::resolve_globals();
 			if (_globals && _globals->interval_per_tick > 0.0f)
-				global::curtime = (float)global::local->get_tickbase() * _globals->interval_per_tick;
+			{
+				// Ưu tiên curtime thật của client globals; fallback tickbase * interval nếu chưa có
+				if (_globals->curtime > 0.0f)
+					global::curtime = _globals->curtime;
+				else
+					global::curtime = (float)global::local->get_tickbase() * _globals->interval_per_tick;
+			}
 			{
 				std::lock_guard<std::mutex> slk(global::state_mutex);
 				global::weapon = global::local->get_weapon();
@@ -1040,7 +1055,7 @@ namespace hooks
 				legit::knifebot::run();
 
 			bool shot_fired = false;
-			if (sets->rage.enabled || sets->rage.magic_bullet)
+			if (sets->rage.enabled)
 			{
 				shot_fired = rage::magic_bullet(orig_angles);
 			}
@@ -1050,7 +1065,7 @@ namespace hooks
 				rage::anti_aim();
 			}
 			else if (!shot_fired && (global::cmd->buttons & IN_ATTACK) &&
-				((sets->rage.enabled && (sets->rage.no_recoil || sets->rage.no_spread)) || sets->misc.norecoil ||
+				((sets->rage.enabled && sets->rage.no_recoil) || sets->misc.norecoil ||
 				(sets->legit.aim.standalone_rcs && !global::legit_rcs_applied)))
 			{
 				// #27: chỉ chạy standalone RCS khi đúng feature bật & Legit chưa trừ recoil
@@ -1187,73 +1202,71 @@ namespace hooks
 			}
 		}
 
-		// #56: Thirdperson local Spinbot — ghi vào CPlayerState::v_angle (deadflag + 0x4) ở FRAME_RENDER_START
-		// TRƯỚC khi gọi original/animation để engine đọc v_angle mới cho GetRenderAngles
+		// #56: Thirdperson local Spinbot + Static Radar.
+		// CS:S dùng CÙNG biến CPlayerState::v_angle (deadflag+4) cho cả hai:
+		//   - C_CSPlayer::UpdateClientSideAnimation(): animstate.Update(EyeAngles()[YAW], ...) -> m_angRender (model 3rd person)
+		//   - HUD radar: LocalEyeAngles() -> pl.v_angle
+		// => tách theo THỜI ĐIỂM thay vì theo biến:
+		//   trước o_frame_stage_notify (OnRenderStart cập nhật animation) ghi góc AA để model quay,
+		//   sau khi original trả về (HUD/radar vẽ sau bước này) trả lại góc thật để radar đứng yên.
+		bool restore_stable_radar_angles = false;
 		if (stage == FRAME_RENDER_START && _engine && _engine->is_connected() && _engine->in_game() &&
 			global::local && global::local->valid() && global::local->get_life_state() == 0 && !sets->menu.panic)
 		{
-			bool aa_active = (sets->rage.anti_aim || sets->rage.spinbot || sets->rage.pitch_aa != 0 || sets->rage.yaw_aa != 0);
-			// Static Radar: luôn giữ v_angle + m_angEyeAngles của local ở góc thật (trước AA)
-			// để radar/minimap không quay theo spinbot; body vẫn có thể xoay qua rotation/pose.
-			if (sets->visuals.anti_radar_spin && global::local && offsets::angles && offsets::angles < 0x4000)
+			auto write_local_angles = [](const qangle& a)
 			{
-				qangle stable = global::last_real_angles;
-				rage::normalize_angles(stable);
-				qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
-				if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = stable;
-				if (offsets::deadflag && offsets::deadflag < 0x4000)
-				{
-					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
-					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = stable;
-				}
-			}
-			if (sets->visuals.thirdperson && aa_active)
-			{
-				qangle vis_ang = global::last_sent_angles;
-				rage::normalize_angles(vis_ang);
-				qangle state_ang = vis_ang;
-				if (sets->visuals.anti_radar_spin)
-				{
-					state_ang = global::last_real_angles;
-					rage::normalize_angles(state_ang);
-				}
-				// CPlayerState::v_angle = DT_BasePlayer deadflag + 4 — validate offset & writable trước khi ghi
-				if (offsets::deadflag && offsets::deadflag < 0x4000)
-				{
-					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
-					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = state_ang;
-				}
 				if (offsets::angles && offsets::angles < 0x4000)
 				{
 					qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
-					if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = state_ang;
+					if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = a;
 				}
-				if (offsets::rotation && offsets::rotation < 0x4000)
+				if (offsets::deadflag && offsets::deadflag < 0x4000)
 				{
-					qangle* rot = (qangle*)((DWORD)global::local + offsets::rotation);
-					if (!IsBadWritePtr(rot, sizeof(qangle)))
-					{
-						qangle render_rot = vis_ang;
-						render_rot.x = 0.0f;
-						*rot = render_rot;
-					}
+					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
+					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = a;
 				}
-				if (offsets::pose_parameters && offsets::pose_parameters < 0x4000)
-				{
-					float* poses = (float*)((DWORD)global::local + offsets::pose_parameters);
-					if (!IsBadWritePtr(poses, sizeof(float) * 12))
-					{
-						float pnorm = max(0.0f, min(1.0f, (vis_ang.x + 90.0f) / 180.0f));
-						poses[0] = pnorm;
-						poses[11] = pnorm;
-					}
-				}
+			};
+
+			const bool aa_active = (sets->rage.anti_aim || sets->rage.spinbot || sets->rage.pitch_aa != 0 || sets->rage.yaw_aa != 0);
+			qangle real_ang = global::last_real_angles;
+			rage::normalize_angles(real_ang);
+			qangle vis_ang = global::last_sent_angles;
+			rage::normalize_angles(vis_ang);
+
+			if (sets->visuals.thirdperson && aa_active)
+			{
+				// Cấp góc AA cho animstate.Update() bên trong o_frame_stage_notify -> model local quay
+				write_local_angles(vis_ang);
+				// Static Radar bật: sau khi animation update xong sẽ trả lại góc thật cho HUD/radar
+				restore_stable_radar_angles = sets->visuals.anti_radar_spin;
+			}
+			else if (sets->visuals.anti_radar_spin)
+			{
+				// Không có thirdperson-AA: giữ góc thật để radar không quay theo AA
+				write_local_angles(real_ang);
 			}
 		}
 
-		// Call original AFTER setting visual angles
+		// Call original AFTER setting visual angles (OnRenderStart -> UpdateClientSideAnimations)
 		if (o_frame_stage_notify)
 			o_frame_stage_notify(ecx, stage);
+
+		// Trả v_angle/m_angEyeAngles về góc thật NGAY sau animation update, trước khi HUD/radar được vẽ
+		if (restore_stable_radar_angles && stage == FRAME_RENDER_START && global::local)
+		{
+			qangle real_ang = global::last_real_angles;
+			rage::normalize_angles(real_ang);
+			if (offsets::angles && offsets::angles < 0x4000)
+			{
+				qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
+				if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = real_ang;
+			}
+			if (offsets::deadflag && offsets::deadflag < 0x4000)
+			{
+				qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
+				if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = real_ang;
+			}
+		}
 	}
 
 	memory::vthook* input;

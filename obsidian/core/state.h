@@ -33,6 +33,7 @@ namespace global
 	inline std::atomic<float> realtime{ 0.0f };
 	inline std::atomic<bool> unhook{ false };
 	inline qangle last_sent_angles = qangle(0, 0, 0);
+	inline qangle last_real_angles = qangle(0, 0, 0); // viewangles trước aimbot/AA (ổn định cho radar)
 	inline bool legit_rcs_applied = false;
 }
 

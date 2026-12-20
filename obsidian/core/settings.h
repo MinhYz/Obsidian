@@ -173,7 +173,7 @@ public:
 	{
 		bool enabled = false;
 		bool friends = false;
-		bool chams_ignore_local = false;
+		bool chams_ignore_local = true; // true = không vẽ chams lên chính mình (Self Chams off)
 		int chams = 0;
 		bool chams_style[3] = { false, false, false };
 		bool other_chams[3] = { false, false, false };
@@ -253,6 +253,9 @@ public:
 		// Kill Visual Effects (Hiệu ứng hạ gục kẻ địch)
 		int kill_effect = 0; // 0: Off, 1: 3D Lightning Strike, 2: Blood Particle Fountain, 3: Ascending Skull, 4: Cyber Implosion
 		color kill_effect_color = color(0, 255, 255);
+
+		bool esp_local = false;          // Self ESP: chỉ vẽ box/name/bar... lên local khi bật
+		bool anti_radar_spin = true;     // Giữ radar/minimap không quay khi spinbot/AA
 
 		// Neverlose v4 visual style options (persisted, previously preview-only statics)
 		int esp_box_style = 0;      // 0 Neverlose, 1 Corner, 2 3D, 3 Glass

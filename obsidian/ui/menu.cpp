@@ -4884,7 +4884,7 @@ namespace Menu
 			{
 				static const char* aim_usage_opts[] = { "Always", "On Key Hold", "On Attack" };
 				static const char* fov_sel_opts[] = { "Static", "Dynamic", "Distance" };
-				static const char* silent_opts[] = { "Off", "Client", "Server", "pSilent" };
+				static const char* silent_opts[] = { "Off (Visible)", "Client (Visible)", "Server (Silent)", "pSilent" };
 
 				ImGui::BeginGroup();
 				NLBeginCard("##nl_leg_main", "MAIN", p, half, 2);
@@ -5031,6 +5031,7 @@ namespace Menu
 				{
 					NLPopupDivider(p);
 					NLPopupToggle("Draw Teammates", &sets->visuals.friends, p);
+					NLPopupToggle("Self ESP (Draw Local)", &sets->visuals.esp_local, p);
 					NLPopupToggle("Distance Fade", &sets->visuals.fade, p);
 					NLEndGearPopup();
 				}
@@ -5110,7 +5111,11 @@ namespace Menu
 					NLPopupSliderFloat("Glow Intensity", &nl_chams_glow, 0.4f, 2.0f, "%.1fx", p);
 					NLPopupToggle("Weapon Chams", &nl_wpn_chams, p);
 					NLPopupToggle("XQZ (Through Wall)", &sets->visuals.chams_style[0], p);
-					NLPopupToggle("Ignore Local", &sets->visuals.chams_ignore_local, p);
+					{
+						bool self_chams = !sets->visuals.chams_ignore_local;
+						if (NLPopupToggle("Self Chams", &self_chams, p))
+							sets->visuals.chams_ignore_local = !self_chams;
+					}
 					NLEndGearPopup();
 				}
 				if (NLBeginGearPopup("NLG_Pl_HeadItem", "Head Accessory", p, false))
@@ -5161,8 +5166,9 @@ namespace Menu
 			else if (nl_page == 3) // World
 			{
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_wld_cam", "VIEW & CAMERA", p, half, 8);
+				NLBeginCard("##nl_wld_cam", "VIEW & CAMERA", p, half, 9);
 				NLToggleRow("Thirdperson", &sets->visuals.thirdperson, p, nullptr, "NLG_Wld_TP");
+				NLToggleRow("Static Radar (Anti-Spin)", &sets->visuals.anti_radar_spin, p);
 				NLToggleRow("TP Reverse", &sets->visuals.thirdperson_reverse, p, nullptr, "NLG_Wld_TPRev");
 				NLSliderFloatRow("TP Distance", &sets->visuals.thirdperson_dist, 40.0f, 220.0f, "%.0fu", p);
 				NLSliderFloatRow("Camera FOV", &sets->visuals.fov, 0.0f, 130.0f, "%.0f°", p);

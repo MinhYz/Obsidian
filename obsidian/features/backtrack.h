@@ -258,9 +258,9 @@ namespace legit
 			if (id < 0 || id >= 65 || !global::cmd || !entity || !sets || sets->legit.backtrack.ticks <= 0) return;
 			if (!_globals || _globals->interval_per_tick <= 0.0f) return;
 			int max_t = max(1, min(kMaxTicks, sets->legit.backtrack.ticks));
-			// Tick ước lượng theo sim_time + lerp (đúng lag compensation) thay vì cmd->tick_count
-			float sim = entity->get_simulation_time();
-			int rec_tick = (int)(0.5f + (sim + get_lerp_time_backtrack()) / _globals->interval_per_tick);
+			// Lưu đúng cmd->tick_count hiện tại làm mốc record: khi bắn backtrack chỉ cần
+			// ghi cmd->tick_count = rec.tick (cùng base với tick_count engine gửi server).
+			int rec_tick = global::cmd->tick_count;
 			crecord new_record(id, entity, p_points, origin, rec_tick, matrix);
 			if (!new_record.valid) return;
 			int slot = rec_tick % kMaxTicks;

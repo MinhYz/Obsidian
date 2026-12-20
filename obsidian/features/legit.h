@@ -14,18 +14,19 @@ namespace legit
 
 	inline bool can_run()
 	{
-		return cursor_locked() && global::local && global::local->valid() && sets->legit.enabled && global::weapon &&
+		// Chạy khi BẤT KỲ feature Legit nào bật (aimbot / trigger / backtrack), không bắt buộc master Legit
+		const bool any_feature = sets->legit.enabled || sets->legit.trigger._enabled || sets->legit.backtrack.enabled;
+		return any_feature && cursor_locked() && global::local && global::local->valid() && global::weapon &&
 			(server::local.type != weap_max && (server::local.type != weap_misc || global::weapon->get_weaponid() == weapon_knife));
 	}
 
 	inline void start()
 	{
-		if (global::legit_rcs_applied) global::legit_rcs_applied = false;
 		global::legit_rcs_applied = false;
 		if (!can_run()) return;
 
 		backtrack::start();
-		aimbot::start();
+		if (sets->legit.enabled) aimbot::start();
 		knifebot::start();
 		trigger::start();
 	}
@@ -51,7 +52,7 @@ namespace legit
 		}
 
 		backtrack::loop(id, entity, hitbox_matrix);
-		aimbot::loop(id, entity, hitbox_matrix);
+		if (sets->legit.enabled) aimbot::loop(id, entity, hitbox_matrix);
 	}
 
 	inline void end()
@@ -62,7 +63,7 @@ namespace legit
 			return;
 		}
 
-		aimbot::end();
+		if (sets->legit.enabled) aimbot::end();
 		backtrack::end();
 		knifebot::end();
 		trigger::end();

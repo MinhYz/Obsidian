@@ -267,7 +267,6 @@ namespace legit
 
 		inline bool aim_allowed_by_usage()
 		{
-			if (sets->rage.enabled) return false; // Rage được ưu tiên khi cả hai cùng bật
 			if (sets->legit.aim.aim_usage == 1) return global::key[VK_LBUTTON] || global::key[VK_RBUTTON];
 			if (sets->legit.aim.aim_usage == 2) return (global::cmd && (global::cmd->buttons & IN_ATTACK));
 			return true;
@@ -307,7 +306,6 @@ namespace legit
 
 		void start()
 		{
-			if (sets->rage.enabled) { drop(); return; }
 
 			// Theo dõi flash bằng mốc thời gian kết thúc (m_flFlashDuration không tự giảm trong CS:S)
 			static float last_flash_dur = 0.0f;
@@ -514,8 +512,16 @@ namespace legit
 
 			if (delta.IsZero()) return;
 
-			delta.x *= cvar(ragemode).value ? 1.f : get_smooth(0);
-			delta.y *= cvar(ragemode).value ? 1.f : get_smooth(1);
+			float smx = get_smooth(0), smy = get_smooth(1);
+			const bool use_other_smooth = !cvar(ragemode).value && !sets->legit.aim.use_first_bullet_settings &&
+				sets->legit.aim.other_fov > 0.f && global::local && global::local->get_shots() > 0;
+			if (use_other_smooth)
+			{
+				if (sets->legit.aim.other_smooth[0] > 0.f) smx = 1.f - min(100.f, sets->legit.aim.other_smooth[0]) / 101.f;
+				if (sets->legit.aim.other_smooth[1] > 0.f) smy = 1.f - min(100.f, sets->legit.aim.other_smooth[1]) / 101.f;
+			}
+			delta.x *= cvar(ragemode).value ? 1.f : smx;
+			delta.y *= cvar(ragemode).value ? 1.f : smy;
 
 			if (sets->misc.antismac)
 			{

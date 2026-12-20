@@ -448,7 +448,7 @@ namespace misc
 	inline void auto_peek()
 	{
 		if (!sets->misc.auto_peek || !global::cmd || !global::local || !global::local->valid()) return;
-		if (sets->misc.auto_peek_bind.is() != bind_true) return;
+		if (sets->misc.auto_peek_bind.is() == bind_false) return; // chưa bind key (no_key) vẫn chạy như toggle
 		if (!(global::local->get_flags() & FL_ONGROUND)) return;
 		int mt = global::local->get_movetype();
 		if (mt == movetype_ladder || mt == movetype_noclip) return;
@@ -553,7 +553,7 @@ namespace misc
 	inline void edge_jump()
 	{
 		if (!sets->misc.edge_jump || !global::cmd || !global::local || !global::local->valid() || !_engine_trace) return;
-		if (sets->misc.edge_jump_bind.is() != bind_true) return;
+		if (sets->misc.edge_jump_bind.is() == bind_false) return; // chưa bind key (no_key) vẫn chạy như toggle
 		int flags = global::local->get_flags();
 		if (!(flags & FL_ONGROUND)) return;
 		if (flags & (FL_INWATER | FL_WATERJUMP)) return;

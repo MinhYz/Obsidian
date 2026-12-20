@@ -41,7 +41,7 @@ namespace legit
 
 		inline void run()
 		{
-			const bool auto_knife = sets->rage.enabled && sets->misc.auto_knife;
+			const bool auto_knife = sets->misc.auto_knife; // độc lập với Rage master
 			if ((!sets->legit.knifebot && !auto_knife) || !global::cmd || !global::local || !global::local->valid())
 				return;
 

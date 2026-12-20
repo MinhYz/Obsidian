@@ -832,6 +832,7 @@ namespace hooks
 				global::local = cmd_local_ptr;
 			}
 			Vector orig_angles = global::cmd->viewangles;
+			global::last_real_angles = orig_angles; // góc ổn định cho radar/anti-spin
 
 			// #08/#20: đổi map -> clear backtrack 14 tick + fake_ping; KHÔNG ghi vtable vào CNetChan đã chết
 			if (global::map_changed)
@@ -957,7 +958,7 @@ namespace hooks
 			// #32: cập nhật loại vũ khí local vô điều kiện mỗi tick (autopistol cần khi tắt Legit)
 			server::local.type = global::weapon ? global::weapon->get_type() : weap_max;
 
-			if ((sets->legit.enabled && (sets->legit.aim.fov > 0.f || sets->legit.backtrack.enabled || sets->legit.knifebot || sets->legit.trigger._enabled)) || sets->info.opened || sets->spec.opened || (sets->visuals.enabled && ((sets->visuals.esp_filter[0] && sets->visuals.esp_show[2]) || sets->visuals.crosshair == 2)))
+			if ((sets->legit.enabled && sets->legit.aim.fov > 0.f) || sets->legit.backtrack.enabled || sets->legit.knifebot || sets->legit.trigger._enabled || sets->info.opened || sets->spec.opened || (sets->visuals.enabled && ((sets->visuals.esp_filter[0] && sets->visuals.esp_show[2]) || sets->visuals.crosshair == 2)))
 			{
 				legit::start();
 
@@ -1192,20 +1193,40 @@ namespace hooks
 			global::local && global::local->valid() && global::local->get_life_state() == 0 && !sets->menu.panic)
 		{
 			bool aa_active = (sets->rage.anti_aim || sets->rage.spinbot || sets->rage.pitch_aa != 0 || sets->rage.yaw_aa != 0);
+			// Static Radar: luôn giữ v_angle + m_angEyeAngles của local ở góc thật (trước AA)
+			// để radar/minimap không quay theo spinbot; body vẫn có thể xoay qua rotation/pose.
+			if (sets->visuals.anti_radar_spin && global::local && offsets::angles && offsets::angles < 0x4000)
+			{
+				qangle stable = global::last_real_angles;
+				rage::normalize_angles(stable);
+				qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
+				if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = stable;
+				if (offsets::deadflag && offsets::deadflag < 0x4000)
+				{
+					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
+					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = stable;
+				}
+			}
 			if (sets->visuals.thirdperson && aa_active)
 			{
 				qangle vis_ang = global::last_sent_angles;
 				rage::normalize_angles(vis_ang);
+				qangle state_ang = vis_ang;
+				if (sets->visuals.anti_radar_spin)
+				{
+					state_ang = global::last_real_angles;
+					rage::normalize_angles(state_ang);
+				}
 				// CPlayerState::v_angle = DT_BasePlayer deadflag + 4 — validate offset & writable trước khi ghi
 				if (offsets::deadflag && offsets::deadflag < 0x4000)
 				{
 					qangle* vangle = (qangle*)((DWORD)global::local + offsets::deadflag + 0x4);
-					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = vis_ang;
+					if (!IsBadWritePtr(vangle, sizeof(qangle))) *vangle = state_ang;
 				}
 				if (offsets::angles && offsets::angles < 0x4000)
 				{
 					qangle* ang = (qangle*)((DWORD)global::local + offsets::angles);
-					if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = vis_ang;
+					if (!IsBadWritePtr(ang, sizeof(qangle))) *ang = state_ang;
 				}
 				if (offsets::rotation && offsets::rotation < 0x4000)
 				{

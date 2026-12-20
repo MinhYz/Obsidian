@@ -238,6 +238,8 @@ namespace configs
 		ints.push_back(an_var<int>(&sets->misc.sm_speed, "misc", "sm_speed"));
 
 		// ---- Neverlose v4 visual style options ----
+		bools.push_back(an_var<bool>(&sets->visuals.esp_local, "visuals.esp", "esp_local"));
+		bools.push_back(an_var<bool>(&sets->visuals.anti_radar_spin, "visuals.esp", "anti_radar_spin"));
 		ints.push_back(an_var<int>(&sets->visuals.esp_box_style, "visuals.nl", "esp_box_style"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_box_fill, "visuals.nl", "esp_box_fill"));
 		bools.push_back(an_var<bool>(&sets->visuals.esp_wpn_icon, "visuals.nl", "esp_wpn_icon"));

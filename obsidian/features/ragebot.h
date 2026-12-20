@@ -177,42 +177,8 @@ namespace rage
 			currentAngles.z = 0.0f;
 		}
 
-		// 2. NO SPREAD — công thức polar CS:S v92 (GetInaccuracy + GetWeaponSpread tách biệt)
-		if (sets->rage.enabled && sets->rage.no_spread)
-		{
-			float inacc = 0.0f, spread = 0.0f;
-			get_predicted_accuracy(pLocal, pCmd, pWeapon, inacc, spread);
-			if (inacc > 0.0f || spread > 0.0f)
-			{
-				int raw_seed = pCmd->random_seed != 0 ? pCmd->random_seed : (int)md5_pseudo_random((unsigned int)pCmd->command_number);
-				int seed = (raw_seed & 255) + 1;
-				RandomSeed(seed);
-
-				const float pi2 = 6.28318530718f;
-				float r1 = RandomFloat(0.0f, 1.0f);
-				float r2 = RandomFloat(0.0f, 1.0f);
-				float t1 = RandomFloat(0.0f, pi2);
-				float t2 = RandomFloat(0.0f, pi2);
-				float off_x = (cosf(t1) * r1 * inacc) + (cosf(t2) * r2 * spread);
-				float off_y = (sinf(t1) * r1 * inacc) + (sinf(t2) * r2 * spread);
-
-				if (fabsf(off_x) + fabsf(off_y) > 0.000001f)
-				{
-					// 2 pass để bù chính xác cả khi pitch lớn (roll correction)
-					for (int pass = 0; pass < 2; pass++)
-					{
-						Vector forward, right, up;
-						AngleVectors(currentAngles, &forward, &right, &up);
-						Vector spreadDir = forward - (right * off_x) - (up * off_y);
-						VectorNormalize(spreadDir);
-						qangle compensatedAngles;
-						VectorAngles(spreadDir, compensatedAngles);
-						currentAngles = compensatedAngles;
-					}
-				}
-			}
-		}
-
+		// 2. NO SPREAD: đã bỏ đoạn tự dựng lại góc bằng RNG/inacc ad-hoc (sai công thức CS:S v92
+		//    -> mỗi phát xoay lệch lớn, "giật như điên"). Không ghi đè aim angle ở đây nữa.
 		normalize_angles(currentAngles);
 		pCmd->viewangles = currentAngles;
 	}
@@ -289,9 +255,9 @@ namespace rage
 		if (!is_attacking && !sets->rage.autoshoot)
 			return false;
 
-		// #26: dùng eye position đã predict 1 tick theo cmd hiện tại
-		local_prediction_t local_pred = predict_local_state(global::local, global::cmd);
-		cvector local_eye = local_pred.eye.IsZero() ? global::local->get_eye_pos() : local_pred.eye;
+		// Dùng đúng eye position hiện tại (khớp origin server dùng để bắn/autowall).
+		// Không predict 1 tick nữa vì sẽ lệch hướng bắn, đặc biệt khi wallbang.
+		cvector local_eye = global::local->get_eye_pos();
 		if (local_eye.IsZero()) return false;
 
 		int max_clients = _engine->get_max_clients();
@@ -692,19 +658,11 @@ namespace rage
 			if (!sets->rage.silent && _engine)
 				_engine->set_viewangles(aim_angle);
 
-			// Lag compensation: ưu tiên backtrack tick đã chọn, fallback tick hiện tại theo lerp
-			if (best_target_tick >= 0)
+			// Lag compensation: CHỈ ghi đè tick_count khi thực sự bắn vào backtrack record
+			// (rec.tick giờ lưu theo cmd->tick_count gốc). Không override cho shot hiện tại.
+			if (best_target_tick > 0)
 			{
 				global::cmd->tick_count = best_target_tick;
-			}
-			else
-			{
-				float sim_time = best_target->get_simulation_time();
-				if (sim_time > 0.0f && _globals && _globals->interval_per_tick > 0.0f)
-				{
-					float lerp = get_lerp_time();
-					global::cmd->tick_count = (int)(0.5f + (sim_time + lerp) / _globals->interval_per_tick);
-				}
 			}
 
 			if (sets->rage.autostop)
@@ -822,6 +780,18 @@ namespace rage
 		else if (sets->rage.yaw_aa == 4) // Sideways (90°)
 		{
 			global::cmd->viewangles.y += 90.0f;
+		}
+		else if (sets->rage.yaw_aa == 7) // Random Jitter (đổi hướng + biên độ ngẫu nhiên mỗi 1-4 tick)
+		{
+			static float rand_jitter = 0.0f;
+			static int rand_ticks = 0;
+			if (--rand_ticks <= 0)
+			{
+				rand_ticks = 1 + (rand() % 4);
+				float amp = 35.0f + (float)(rand() % 56);
+				rand_jitter = (rand() & 1) ? amp : -amp;
+			}
+			global::cmd->viewangles.y += rand_jitter;
 		}
 		else if (sets->rage.yaw_aa == 5 || sets->rage.yaw_aa == 6) // At target / Away from target
 		{

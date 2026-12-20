@@ -23,18 +23,10 @@ namespace esp
 			const auto collideable = entity->get_collideable();
 			if (!collideable) return;
 
-			this->origin = entity->get_abs_origin();
-			if (class_id == get_ccsplayer_class_id())
-			{
-				this->max_origin = this->origin + Vector(0, 0, collideable->obb_maxs().z);
-				this->origin.z -= 10.f;
-				this->max_origin.z += 10.f;
-			}
-			else
-			{
-				this->max_origin = this->origin + collideable->obb_maxs();
-				this->origin += collideable->obb_mins();
-			}
+			// Dùng đúng collision bounds (obb_mins/maxs) cho cả player — bỏ hack +10/-10 & width=height/4
+			const Vector base = entity->get_abs_origin();
+			this->origin = base + collideable->obb_mins();
+			this->max_origin = base + collideable->obb_maxs();
 		}
 
 		bool construct_points()
@@ -43,12 +35,35 @@ namespace esp
 
 			if (class_id == get_ccsplayer_class_id())
 			{
+				// Project 8 góc của AABB thật -> khung khớp model, không bị lệch/cắt đầu
+				float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f;
+				int valid = 0;
+				for (int ci = 0; ci < 8; ci++)
+				{
+					cvector corner((ci & 1) ? max_origin.x : origin.x,
+						(ci & 2) ? max_origin.y : origin.y,
+						(ci & 4) ? max_origin.z : origin.z);
+					cvector sc;
+					if (w2s(corner, sc))
+					{
+						valid++;
+						minx = min(minx, sc.x); maxx = max(maxx, sc.x);
+						miny = min(miny, sc.y); maxy = max(maxy, sc.y);
+					}
+				}
+				if (valid >= 4 && std::isfinite(minx) && std::isfinite(maxx) && std::isfinite(miny) && std::isfinite(maxy) && maxx > minx && maxy > miny)
+				{
+					left = (int)minx; right = (int)maxx; top = (int)miny; bottom = (int)maxy;
+					if (right - left < 10) { int mid = (left + right) / 2; left = mid - 5; right = mid + 5; }
+					width = right - left; height = bottom - top; centerx = (left + right) / 2;
+					if (abs(left) > 100000 || abs(right) > 100000 || abs(top) > 100000 || abs(bottom) > 100000) return false;
+					return true;
+				}
+
 				bool w2s_origin = w2s(origin, screen);
 				bool w2s_head = w2s(max_origin, max_screen);
-
 				if (!w2s_origin && !w2s_head)
 					return false;
-
 				if (w2s_origin && !w2s_head)
 				{
 					max_screen.x = screen.x;
@@ -63,20 +78,14 @@ namespace esp
 					float estimated_height = (dist > 0.1f && global::screen.bottom > 0) ? ((float)global::screen.bottom * 50.0f / dist) : 400.0f;
 					screen.y = max_screen.y + estimated_height;
 				}
-
 				if (!std::isfinite(screen.y) || !std::isfinite(max_screen.y) || !std::isfinite(screen.x))
 					return false;
 				height = (int)(screen.y - max_screen.y);
 				if (height <= 0 || height > 100000) return false;
 				width = height / 4;
-
-				left = (int)(screen.x - width);
-				right = (int)(screen.x + width);
-				top = (int)max_screen.y;
-				bottom = (int)screen.y;
-				centerx = (int)screen.x;
-				if (abs(left) > 100000 || abs(right) > 100000 || abs(top) > 100000 || abs(bottom) > 100000)
-					return false;
+				left = (int)(screen.x - width); right = (int)(screen.x + width);
+				top = (int)max_screen.y; bottom = (int)screen.y; centerx = (int)screen.x;
+				if (abs(left) > 100000 || abs(right) > 100000 || abs(top) > 100000 || abs(bottom) > 100000) return false;
 			}
 			else
 			{
@@ -1404,6 +1413,11 @@ namespace esp
 					}
 				}
 
+				// Self ESP: mặc định KHÔNG vẽ 2D ESP (box/name/bar/skeleton/flags/weapon...) lên chính mình.
+				// 3D accessories/wings/magic circle ở trên vẫn hiện trong thirdperson theo toggle riêng.
+				if (id == global::local_id && !sets->visuals.esp_local)
+					continue;
+
 				// Skeleton ESP (Xương người)
 				if (sets->visuals.skeleton && entity->valid() && has_matrix)
 				{
@@ -1488,16 +1502,25 @@ namespace esp
 						surf::prim::line(box.right, box.bottom - ct, box.right, box.bottom, bcol);
 						surf::prim::line(box.right - cl, box.bottom, box.right, box.bottom, bcol);
 					}
-					else if (bstyle == 2) // 3D box (cheap offset shadow frame)
+					else if (bstyle == 2) // 3D box: project 8 góc AABB thật bằng w2s (perspective)
 					{
-						const int off = max(3, min(8, box.width / 6));
-						surf::prim::bordered_box(box.left, box.top, box.right, box.bottom, bcol);
-						surf::prim::line(box.left, box.top, box.left - off, box.top - off, ocol);
-						surf::prim::line(box.right, box.top, box.right - off, box.top - off, ocol);
-						surf::prim::line(box.left, box.bottom, box.left - off, box.bottom - off, ocol);
-						surf::prim::line(box.right, box.bottom, box.right - off, box.bottom - off, ocol);
-						surf::prim::line(box.left - off, box.top - off, box.right - off, box.top - off, ocol);
-						surf::prim::line(box.right - off, box.top - off, box.right - off, box.bottom - off, ocol);
+						cvector scr8[8]; bool ok8[8];
+						for (int ci = 0; ci < 8; ci++)
+						{
+							cvector corner((ci & 1) ? box.max_origin.x : box.origin.x,
+								(ci & 2) ? box.max_origin.y : box.origin.y,
+								(ci & 4) ? box.max_origin.z : box.origin.z);
+							ok8[ci] = w2s(corner, scr8[ci]);
+						}
+						static const int edges[12][2] = { {0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7} };
+						for (auto& e : edges)
+						{
+							if (ok8[e[0]] && ok8[e[1]])
+							{
+								surf::prim::line((int)scr8[e[0]].x, (int)scr8[e[0]].y, (int)scr8[e[1]].x, (int)scr8[e[1]].y, ocol);
+								surf::prim::line((int)scr8[e[0]].x, (int)scr8[e[0]].y, (int)scr8[e[1]].x, (int)scr8[e[1]].y, bcol);
+							}
+						}
 					}
 					else // 0 Neverlose / 3 Glass
 					{

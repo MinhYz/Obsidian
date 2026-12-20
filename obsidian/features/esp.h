@@ -1504,21 +1504,21 @@ namespace esp
 					}
 					else if (bstyle == 2) // 3D box: project 8 góc AABB thật bằng w2s (perspective)
 					{
-						cvector scr8[8]; bool ok8[8];
+						cvector box_screen_pts[8]; bool box_screen_ok[8];
 						for (int ci = 0; ci < 8; ci++)
 						{
-							cvector corner((ci & 1) ? box.max_origin.x : box.origin.x,
+							cvector box_pt((ci & 1) ? box.max_origin.x : box.origin.x,
 								(ci & 2) ? box.max_origin.y : box.origin.y,
 								(ci & 4) ? box.max_origin.z : box.origin.z);
-							ok8[ci] = w2s(corner, scr8[ci]);
+							box_screen_ok[ci] = w2s(box_pt, box_screen_pts[ci]);
 						}
-						static const int edges[12][2] = { {0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7} };
-						for (auto& e : edges)
+						static const int box_edges_3d[12][2] = { {0,1},{1,2},{2,3},{3,0},{4,5},{5,6},{6,7},{7,4},{0,4},{1,5},{2,6},{3,7} };
+						for (auto& be : box_edges_3d)
 						{
-							if (ok8[e[0]] && ok8[e[1]])
+							if (box_screen_ok[be[0]] && box_screen_ok[be[1]])
 							{
-								surf::prim::line((int)scr8[e[0]].x, (int)scr8[e[0]].y, (int)scr8[e[1]].x, (int)scr8[e[1]].y, ocol);
-								surf::prim::line((int)scr8[e[0]].x, (int)scr8[e[0]].y, (int)scr8[e[1]].x, (int)scr8[e[1]].y, bcol);
+								surf::prim::line((int)box_screen_pts[be[0]].x, (int)box_screen_pts[be[0]].y, (int)box_screen_pts[be[1]].x, (int)box_screen_pts[be[1]].y, ocol);
+								surf::prim::line((int)box_screen_pts[be[0]].x, (int)box_screen_pts[be[0]].y, (int)box_screen_pts[be[1]].x, (int)box_screen_pts[be[1]].y, bcol);
 							}
 						}
 					}

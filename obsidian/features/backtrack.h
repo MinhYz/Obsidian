@@ -362,7 +362,7 @@ namespace legit
 						float score = (vis ? 1000.0f : 0.0f) + dmg;
 						if (sets->legit.backtrack.select_mode == 2 && dmg >= (float)entity->get_hp()) score += 2000.0f;
 						if (sets->legit.backtrack.select_mode == 3) score += (180.0f - fov) * 4.0f;
-						score -= fabsf(global::cmd->tick_count - record->tick) * 0.5f;
+						score -= fabsf((float)(global::cmd->tick_count - record->tick)) * 0.5f;
 						if (score > best_score)
 						{
 							best_score = score;

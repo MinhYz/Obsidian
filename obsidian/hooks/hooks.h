@@ -1065,7 +1065,7 @@ namespace hooks
 				rage::anti_aim();
 			}
 			else if (!shot_fired && (global::cmd->buttons & IN_ATTACK) &&
-				((sets->rage.enabled && sets->rage.no_recoil) || sets->misc.norecoil ||
+				((sets->rage.enabled && (sets->rage.no_recoil || sets->rage.no_spread)) || sets->misc.norecoil ||
 				(sets->legit.aim.standalone_rcs && !global::legit_rcs_applied)))
 			{
 				// #27: chỉ chạy standalone RCS khi đúng feature bật & Legit chưa trừ recoil

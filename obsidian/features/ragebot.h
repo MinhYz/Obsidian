@@ -55,6 +55,113 @@ namespace rage
 		return (unsigned int)(b0 & 0x7FFFFFFFu);
 	}
 
+	// ===== CS:S spread prediction (khớp vstdlib ran1 + FX_FireBullets / CSBaseGunFire) =====
+	// Bản sao CUniformRandomStream của Source (set_seed + generate), KHÔNG đụng RNG toàn cục của game.
+	struct cs_rng
+	{
+		static constexpr int IA = 16807;
+		static constexpr int IM = 2147483647;
+		static constexpr int IQ = 127773;
+		static constexpr int IR = 2836;
+		static constexpr int NTAB = 32;
+		static constexpr int NDIV = (1 + (IM - 1) / NTAB);
+
+		int idum = 0;
+		int iy = 0;
+		int iv[NTAB] = {};
+
+		void set_seed(int seed)
+		{
+			idum = (seed < 0) ? seed : -seed;
+			iy = 0;
+		}
+
+		int gen()
+		{
+			if (idum <= 0 || !iy)
+			{
+				if (-idum < 1) idum = 1;
+				else idum = -idum;
+				for (int j = NTAB + 7; j >= 0; j--)
+				{
+					int k = idum / IQ;
+					idum = IA * (idum - k * IQ) - IR * k;
+					if (idum < 0) idum += IM;
+					if (j < NTAB) iv[j] = idum;
+				}
+				iy = iv[0];
+			}
+			int k = idum / IQ;
+			idum = IA * (idum - k * IQ) - IR * k;
+			if (idum < 0) idum += IM;
+			int j = iy / NDIV;
+			if (j >= NTAB || j < 0) j &= NTAB - 1;
+			iy = iv[j];
+			iv[j] = idum;
+			return iy;
+		}
+
+		float random_float(float lo, float hi)
+		{
+			const float RNMX = 1.0f - 1.2e-7f;
+			float fl = (1.0f / (float)IM) * (float)gen();
+			if (fl > RNMX) fl = RNMX;
+			return fl * (hi - lo) + lo;
+		}
+	};
+
+	// Tái tạo đúng 4 lần RandomFloat trong FX_FireBullets:
+	//   iSeed = (cmd->random_seed & 255); iSeed++ (trong FX_FireBullets) -> RandomSeed(iSeed)
+	//   theta0 = RandomFloat(0, 2pi); r0 = RandomFloat(0, inacc); theta1 = RandomFloat(0, 2pi); r1 = RandomFloat(0, spread)
+	//   x = r0*cos(theta0) + r1*cos(theta1); y = r0*sin(theta0) + r1*sin(theta1)
+	// Bullet hướng = forward + x*right + y*up (đơn vị tan góc), tính từ vAngles = cmd->viewangles + 2*punch.
+	inline void compute_spread_offset(cusercmd* cmd, float inacc, float spread, float& out_x, float& out_y)
+	{
+		out_x = 0.0f;
+		out_y = 0.0f;
+		if (!cmd || (inacc <= 0.0f && spread <= 0.0f)) return;
+		const int raw_seed = cmd->random_seed != 0 ? cmd->random_seed : (int)md5_pseudo_random((unsigned int)cmd->command_number);
+		cs_rng rng;
+		rng.set_seed((raw_seed & 255) + 1);
+		const float two_pi = 6.28318530718f;
+		const float theta0 = rng.random_float(0.0f, two_pi);
+		const float radius0 = rng.random_float(0.0f, inacc);
+		const float theta1 = rng.random_float(0.0f, two_pi);
+		const float radius1 = rng.random_float(0.0f, spread);
+		out_x = radius0 * cosf(theta0) + radius1 * cosf(theta1);
+		out_y = radius0 * sinf(theta0) + radius1 * sinf(theta1);
+	}
+
+	// Bù spread: xoay cmd->viewangles ngược lại đúng vector (x,y) để forward + x*right + y*up trùng hướng aim.
+	// Iterate 2 lần vì right/up phụ thuộc góc sau khi bù (hội tụ ngay lần 1, sai số O(x^3)).
+	inline void apply_spread_compensation(qangle& angles, cusercmd* cmd, cweapon* weapon, centity* local)
+	{
+		if (!cmd || !weapon || !local) return;
+		float inacc = 0.0f, spread = 0.0f;
+		get_predicted_accuracy(local, cmd, weapon, inacc, spread);
+		if (!std::isfinite(inacc) || !std::isfinite(spread)) return;
+		// Chặn giá trị bất thường (vfunc lỗi / weapon chưa sẵn sàng) để không phá aim
+		inacc = max(0.0f, min(inacc, 0.25f));
+		spread = max(0.0f, min(spread, 0.25f));
+		float x = 0.0f, y = 0.0f;
+		compute_spread_offset(cmd, inacc, spread, x, y);
+		if (!std::isfinite(x) || !std::isfinite(y)) return;
+		if (fabsf(x) + fabsf(y) < 1e-6f) return;
+
+		Vector desired;
+		AngleVectors(angles, &desired, nullptr, nullptr);
+		Vector solved = angles;
+		for (int it = 0; it < 2; it++)
+		{
+			Vector f, r, u;
+			AngleVectors(solved, &f, &r, &u);
+			Vector w = desired - r * x - u * y;
+			if (VectorNormalize(w) < 1e-4f) return;
+			VectorAngles(w, solved);
+		}
+		angles = solved;
+	}
+
 	inline bool is_gun_weapon(cweapon* w)
 	{
 		if (!w) return false;
@@ -184,8 +291,11 @@ namespace rage
 			currentAngles.z = 0.0f;
 		}
 
-		// 2. NO SPREAD: đã bỏ đoạn tự dựng lại góc bằng RNG/inacc ad-hoc (sai công thức CS:S v92
-		//    -> mỗi phát xoay lệch lớn, "giật như điên"). Không ghi đè aim angle ở đây nữa.
+		// 2. NO SPREAD: bù đúng vector spread của phát bắn này (theo seed + inaccuracy/spread dự đoán)
+		//    để forward + x*right + y*up của server trùng hướng đang ngắm — bắn trúng cả khi đang chạy.
+		if (sets->rage.enabled && sets->rage.no_spread)
+			apply_spread_compensation(currentAngles, pCmd, pWeapon, pLocal);
+
 		normalize_angles(currentAngles);
 		pCmd->viewangles = currentAngles;
 	}

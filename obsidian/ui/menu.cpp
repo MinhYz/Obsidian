@@ -4880,12 +4880,13 @@ namespace Menu
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				// No Spread tạm ẩn: chưa có công thức bù spread đúng cho CS:S v92 (toggle cũ không có tác dụng)
-				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 3);
+				NLBeginCard("##nl_rage_oth", "ACCURACY", p, half, 4);
 				NLToggleRow("No Recoil", &sets->rage.no_recoil, p, nullptr, "NLG_Rage_NoRecoil");
+				NLToggleRow("No Spread", &sets->rage.no_spread, p, nullptr, "NLG_Rage_NoSpread");
 				NLToggleRow("Auto Stop", &sets->rage.autostop, p, nullptr, "NLG_Rage_AutoStop");
 				NLToggleRow("Auto Scope", &sets->rage.autoscope, p, nullptr, "NLG_Rage_AutoScope");
 				if (NLBeginGearPopup("NLG_Rage_NoRecoil", "No Recoil", p)) NLEndGearPopup();
+				if (NLBeginGearPopup("NLG_Rage_NoSpread", "No Spread", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_AutoStop", "Auto Stop", p)) NLEndGearPopup();
 				if (NLBeginGearPopup("NLG_Rage_AutoScope", "Auto Scope", p)) NLEndGearPopup();
 				NLEndCard();

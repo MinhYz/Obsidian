@@ -1121,86 +1121,7 @@ namespace hooks
 	frame_stage_notify_fn o_frame_stage_notify;
 	void __fastcall frame_stage_notify_hook(void* ecx, void* edx, clientframestage_t stage)
 	{
-		// #47: Custom 3D Player Model Changer — precache qua string table + lưu/restore model index gốc
-		static std::unordered_map<int, int> saved_models;
-		static int saved_models_map = -1;
-		if (!_engine || !_engine->is_connected() || !_engine->in_game())
-			saved_models.clear(); // map change/disconnect: model index cũ không còn hợp lệ
-		auto restore_models = []()
-		{
-			if (!_ent_list) { saved_models.clear(); return; }
-			for (auto& kv : saved_models)
-			{
-				centity* ent = _ent_list->get_centity(kv.first);
-				if (ent && ent->valid())
-					ent->set_model_index_virtual(kv.second);
-			}
-			saved_models.clear();
-		};
-
-		if (_engine && _engine->is_connected() && _engine->in_game() && !sets->menu.panic)
-		{
-			if (!sets->visuals.enable_custom_model)
-			{
-				restore_models();
-			}
-			else if (global::local && global::local->valid() && (stage == FRAME_RENDER_START || stage == FRAME_NET_UPDATE_POSTDATAUPDATE_START))
-			{
-				if (!ModelMgr::model_entries.empty() && _model_info)
-				{
-					int sel = sets->visuals.model_selection;
-					if (sel >= 0 && sel < (int)ModelMgr::model_entries.size())
-					{
-						const char* m_path = ModelMgr::model_entries[sel].model_path.c_str();
-
-						// Precache model vào bảng "modelprecache" để get_model_index không trả -1
-						if (_string_table_container)
-						{
-							INetworkStringTable* tbl = _string_table_container->FindTable("modelprecache");
-							if (tbl && tbl->FindStringIndex(m_path) < 0)
-								tbl->AddString(false, m_path, -1, nullptr);
-						}
-
-						int custom_idx = _model_info->get_model_index(m_path);
-						if (custom_idx <= 0)
-						{
-							std::string dl_path = "download/" + std::string(m_path);
-							if (_string_table_container)
-							{
-								INetworkStringTable* tbl = _string_table_container->FindTable("modelprecache");
-								if (tbl && tbl->FindStringIndex(dl_path.c_str()) < 0)
-									tbl->AddString(false, dl_path.c_str(), -1, nullptr);
-							}
-							custom_idx = _model_info->get_model_index(dl_path.c_str());
-						}
-
-						if (custom_idx > 0)
-						{
-							int lid = global::local_id;
-							if (saved_models.find(lid) == saved_models.end())
-								saved_models[lid] = global::local->get_model_index();
-							// Luôn áp dụng cho local nếu bật (dù local_only hay không)
-							if (!IsBadWritePtr(global::local, 0x100)) global::local->set_model_index_virtual(custom_idx);
-
-							if (!sets->visuals.custom_model_local_only && _ent_list)
-							{
-								for (int i = 1; i <= _engine->get_max_clients() && i < 65; i++)
-								{
-									if (i == lid) continue;
-									centity* ent = _ent_list->get_centity(i);
-									if (ent && ent->valid() && (sets->visuals.friends || ent->get_team() != global::local->get_team()))
-									{
-										if (saved_models.find(i) == saved_models.end())
-											saved_models[i] = ent->get_model_index();
-										if (!IsBadWritePtr(ent, 0x100)) ent->set_model_index_virtual(custom_idx);
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+		// (Custom model: đã bỏ cơ chế gọi vfunc 75 / AddString modelprecache vì làm hỏng state -> dùng pack override file trên đĩa, xem models/model_assets.h)
 
 		// #56: Thirdperson local Spinbot + Static Radar.
 		// CS:S dùng CÙNG biến CPlayerState::v_angle (deadflag+4) cho cả hai:
@@ -1597,6 +1518,8 @@ namespace hooks
 
 	void do_them()
 	{
+		svpure::init(); // tìm hàm pure-whitelist trong engine.dll (chỉ log, chưa patch)
+
 		if (global::window) {
 			o_wndproc = reinterpret_cast<wndproc>(SetWindowLongPtr(global::window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(wndproc_hook)));
 			console::write_hex("[+] o_wndproc hooked", (dword)o_wndproc, darkgreen);

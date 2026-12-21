@@ -30,6 +30,19 @@ namespace Menu
 	ImFont* font_esp = nullptr;
 	ImFont* font_esp_small = nullptr;
 
+	// Đồng bộ pack model đang chọn với file trong cstrike/ (chỉ copy/restore khi lựa chọn thay đổi).
+	static int g_pack_synced_index = -1;
+	static void SyncModelPack()
+	{
+		int want = sets->visuals.model_pack;
+		if (want < 0 || want > (int)ModelMgr::packs.size()) want = 0;
+		const int effective = (sets->visuals.enable_custom_model && want > 0) ? want : 0;
+		if (effective == g_pack_synced_index) return;
+		g_pack_synced_index = effective;
+		if (effective > 0) ModelMgr::apply_pack(effective);
+		else ModelMgr::restore_vanilla();
+	}
+
 	// Global UI Customization States & Theme Tokens
 	static float ui_anim_speed = 1.0f;
 	static bool ui_compact_mode = true;
@@ -77,12 +90,8 @@ namespace Menu
 
 		// Dynamic Header Label (uses ModelMgr::model_entries instead of hardcoded index)
 		std::string model_label = "Interactive 3D Player ESP Preview";
-		if (sets->visuals.enable_custom_model && !ModelMgr::model_entries.empty())
-		{
-			int ms = sets->visuals.model_selection;
-			if (ms >= 0 && ms < (int)ModelMgr::model_entries.size())
-				model_label = std::string("3D Model: ") + ModelMgr::model_entries[ms].display_name;
-		}
+		if (sets->visuals.enable_custom_model && sets->visuals.model_pack > 0 && sets->visuals.model_pack <= (int)ModelMgr::packs.size())
+			model_label = std::string("3D Model: ") + ModelMgr::packs[sets->visuals.model_pack - 1].name;
 		std::string header_txt = (preview_type == 0) ? model_label
 			: (preview_type == 1 ? "Interactive 3D Weapon Preview" : "Interactive 3D C4 & Grenade Preview");
 		draw_list->AddText(ImVec2(cursor.x + 16, cursor.y + 12), IM_COL32(0, 220, 255, 255), header_txt.c_str());
@@ -1206,24 +1215,19 @@ namespace Menu
 				ImGui::SliderFloat("Viewmodel POV (Arm Length)", &sets->visuals.viewmodel_fov, 60.0f, 150.0f, "%.0f deg");
 				EndGroupbox();
 
-				BeginGroupbox("Custom 3D Player Model");
-				AnimatedSwitch("Add / Apply Custom 3D Model", &sets->visuals.enable_custom_model);
-				if (sets->visuals.enable_custom_model)
+				BeginGroupbox("Custom Model Pack (scripts/models)");
+				AnimatedSwitch("Apply Model Pack", &sets->visuals.enable_custom_model);
+				ModelMgr::scan_packs();
 				{
-					AnimatedSwitch("Local Player Only (Only You)", &sets->visuals.custom_model_local_only);
+					std::vector<const char*> pack_items;
+					pack_items.push_back("Default (game gốc)");
+					for (auto& pk : ModelMgr::packs) pack_items.push_back(pk.name.c_str());
+					if (sets->visuals.model_pack < 0 || sets->visuals.model_pack >= (int)pack_items.size()) sets->visuals.model_pack = 0;
+					ImGui::SetNextItemWidth(220);
+					ImGui::Combo("Model Pack", &sets->visuals.model_pack, pack_items.data(), (int)pack_items.size());
+					ImGui::TextDisabled("%d pack(s) trong scripts/models - pack gom models/ + materials/ theo path vanilla", (int)ModelMgr::packs.size());
 				}
-				ModelMgr::RefreshDynamicModels();
-				std::vector<const char*> custom_models_items;
-				for (auto& item : ModelMgr::model_entries)
-				{
-					custom_models_items.push_back(item.display_name.c_str());
-				}
-				ImGui::SetNextItemWidth(220);
-				if (!custom_models_items.empty())
-				{
-					ImGui::Combo("Character Model", &sets->visuals.model_selection, custom_models_items.data(), (int)custom_models_items.size());
-				}
-
+				SyncModelPack();
 				EndGroupbox();
 
 				RenderEspLivePreview(ImVec2(col_w, 220), 0);
@@ -1399,6 +1403,7 @@ namespace Menu
 			BeginGroupbox("Movement System");
 			AnimatedSwitch("Bunnyhop (Auto-Jump)", &sets->misc.autojump);
 			AnimatedSwitch("Auto Strafer", &sets->misc.autostrafer);
+			AnimatedSwitch("Crouch Bhop (Air Duck)", &sets->misc.crouch_bhop);
 			AnimatedSwitch("Auto Pistol", &sets->misc.autopistol);
 			AnimatedSwitch("Slowwalk", &sets->misc.slow_walk);
 			if (sets->misc.slow_walk)
@@ -4286,12 +4291,8 @@ namespace Menu
 		}
 
 		// Subtle custom-model tag top-left
-		if (sets->visuals.enable_custom_model && !ModelMgr::model_entries.empty())
-		{
-			int ms = sets->visuals.model_selection;
-			if (ms >= 0 && ms < (int)ModelMgr::model_entries.size())
-				dl->AddText(font, 10.5f, ImVec2(vp_min.x + 12.0f, vp_min.y + 10.0f), p.text_faint, ModelMgr::model_entries[ms].display_name.c_str());
-		}
+		if (sets->visuals.enable_custom_model && sets->visuals.model_pack > 0 && sets->visuals.model_pack <= (int)ModelMgr::packs.size())
+			dl->AddText(font, 10.5f, ImVec2(vp_min.x + 12.0f, vp_min.y + 10.0f), p.text_faint, ModelMgr::packs[sets->visuals.model_pack - 1].name.c_str());
 		if (!sets->visuals.enabled)
 		{
 			const char* off_lbl = "ESP Disabled";
@@ -5278,28 +5279,45 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 				NLEndCard();
 				ImGui::EndGroup();
 			}
-			else if (nl_page == 4) // Models & Skins
+			else if (nl_page == 4) // Models & Packs
 			{
 				static bool nl_models_refreshed = false;
-				if (!nl_models_refreshed) { nl_models_refreshed = true; ModelMgr::RefreshDynamicModels(); }
+				if (!nl_models_refreshed) { nl_models_refreshed = true; ModelMgr::scan_packs(true); }
 				static const char* hand_opts[] = { "Off", "Solid", "Metallic", "Wireframe" };
-				int model_rows = 3 + (ModelMgr::model_entries.empty() ? 0 : 1);
+
+				std::vector<const char*> pack_names;
+				pack_names.reserve(ModelMgr::packs.size() + 1);
+				pack_names.push_back("Default (game gốc)");
+				for (const auto& pk : ModelMgr::packs) pack_names.push_back(pk.name.c_str());
+				if (sets->visuals.model_pack < 0 || sets->visuals.model_pack >= (int)pack_names.size())
+					sets->visuals.model_pack = 0;
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_mdl_main", "CUSTOM MODELS", p, half, model_rows);
+				NLBeginCard("##nl_mdl_main", "MODEL PACKS", p, half, 3);
 				NLToggleRow("Enabled", &sets->visuals.enable_custom_model, p, nullptr, "NLG_Mdl_Enabled");
-				NLToggleRow("Local Only", &sets->visuals.custom_model_local_only, p);
-				if (!ModelMgr::model_entries.empty())
-				{
-					std::vector<const char*> mnames;
-					mnames.reserve(ModelMgr::model_entries.size());
-					for (const auto& me : ModelMgr::model_entries) mnames.push_back(me.display_name.c_str());
-					if (sets->visuals.model_selection < 0 || sets->visuals.model_selection >= (int)mnames.size())
-						sets->visuals.model_selection = 0;
-					NLComboRow("Character", &sets->visuals.model_selection, mnames.data(), (int)mnames.size(), p);
-				}
+				NLComboRow("Pack", &sets->visuals.model_pack, pack_names.data(), (int)pack_names.size(), p, "NLG_Mdl_Pack");
 				NLComboRow("Hand Chams", &sets->visuals.hand_chams, hand_opts, 4, p, "NLG_Mdl_Hands");
-				if (NLBeginGearPopup("NLG_Mdl_Enabled", "Custom Model", p)) NLEndGearPopup();
+				if (NLBeginGearPopup("NLG_Mdl_Enabled", "Model Packs", p))
+				{
+					NLPopupDivider(p);
+					ImDrawList* pdl = ImGui::GetWindowDrawList();
+					char info[160];
+					snprintf(info, sizeof(info), "%d pack(s) trong scripts/models", (int)ModelMgr::packs.size());
+					float ry = NLPopupNextRow(30.0f);
+					pdl->AddText(ImVec2(nl_pop.origin.x + 14.0f, ry + 8.0f), p.text_row, info);
+					NLEndGearPopup();
+				}
+				if (NLBeginGearPopup("NLG_Mdl_Pack", "Model Pack", p))
+				{
+					NLPopupDivider(p);
+					ImDrawList* pdl = ImGui::GetWindowDrawList();
+					const char* cur = (sets->visuals.model_pack > 0 && sets->visuals.model_pack <= (int)ModelMgr::packs.size())
+						? ModelMgr::packs[sets->visuals.model_pack - 1].name.c_str() : "Default (game gốc)";
+					std::string curinfo = std::string("Dang chon: ") + cur;
+					float ry = NLPopupNextRow(30.0f);
+					pdl->AddText(ImVec2(nl_pop.origin.x + 14.0f, ry + 8.0f), p.text_row, curinfo.c_str());
+					NLEndGearPopup();
+				}
 				if (NLBeginGearPopup("NLG_Mdl_Hands", "Hand Chams", p, false))
 				{
 					NLPopupColor("Hand Color", sets->visuals.hand_color, p);
@@ -5311,19 +5329,23 @@ NLBeginCard("##nl_wld_fx", "EFFECTS", p, half, 5);
 				ImGui::SameLine(0, gap);
 
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_mdl_skn", "WEAPON SKINS", p, half, 3);
-				NLSliderIntRow("AK-47 Skin", &sets->visuals.ak47_skin, 0, 3, "%d", p);
-				NLSliderIntRow("Deagle Skin", &sets->visuals.deagle_skin, 0, 1, "%d", p);
-				NLSliderIntRow("Knife Skin", &sets->visuals.knife_skin, 0, 2, "%d", p);
+				NLBeginCard("##nl_mdl_skn", "PACK FORMAT", p, half, 4);
+				NLNextRow("Bỏ pack vào scripts/models/<ten_pack>/");
+				NLNextRow("Trong pack: models/ + materials/ (+ sound/)");
+				NLNextRow("Đúng path vanilla: t_phoenix, ct_urban, v_ak47...");
+				NLNextRow("Kéo Pack về 0 = Default (file gốc)");
 				NLEndCard();
 				ImGui::EndGroup();
+
+				SyncModelPack();
 			}
 			else // Miscellaneous
 			{
 				ImGui::BeginGroup();
-				NLBeginCard("##nl_msc_mov", "MOVEMENT", p, half, 9);
+				NLBeginCard("##nl_msc_mov", "MOVEMENT", p, half, 10);
 				NLToggleRow("Bunny Hop", &sets->misc.autojump, p, nullptr, "NLG_Msc_Bhop");
 				NLToggleRow("Air Strafe", &sets->misc.autostrafer, p, nullptr, "NLG_Msc_Strafe");
+				NLToggleRow("Crouch Bhop (Air Duck)", &sets->misc.crouch_bhop, p, nullptr, "NLG_Msc_CrouchBhop");
 				NLToggleRow("Slow Walk", &sets->misc.slow_walk, p, nullptr, "NLG_Msc_SlowWalk", &sets->misc.slow_walk_bind);
 				NLSliderFloatRow("Walk Speed", &sets->misc.slow_walk_speed, 15.0f, 120.0f, "%.0fu", p);
 				NLToggleRow("Fake Duck", &sets->misc.fake_duck, p, nullptr, "NLG_Msc_FakeDuck", &sets->misc.fake_duck_bind);

@@ -324,131 +324,6 @@ namespace models
 		}
 	}
 
-	namespace skins
-	{
-		enum e_material
-		{
-			v_ak47_adidas,
-			w_ak47_adidas,
-			ak47_bloodsport,
-			ak47_neon_rider,
-			v_kitty_deagle,
-			w_kitty_deagle,
-			survival_bowie,
-			v_karam,
-			w_karam,
-			bomb,
-			flashbang,
-			fraggrenade,
-			smokegrenade,
-			material_max
-		};
-
-		inline const char* s_material[material_max]
-		{
-			"vgui/ak47/v_adidas",
-			"vgui/ak47/w_adidas",
-			"vgui/ak47/bloodsport",
-			"vgui/ak47/neon_rider",
-			"vgui/deagle/v_kitty",
-			"vgui/deagle/w_kitty",
-			"vgui/knife/survival_bowie",
-			"vgui/knife/v_karam",
-			"vgui/knife/w_karam",
-			"vgui/other/C4",
-			"vgui/other/flashbang",
-			"vgui/other/fraggrenade",
-			"vgui/other/smokegrenade"
-		};
-
-		inline imaterial* materials[material_max] = {};
-
-		void run(string name)
-		{
-			imaterial* p_material = nullptr;
-			
-			if (!strstr(name.c_str(), "models/weapons/")) return;
-
-			if (strstr(name.c_str(), "ak47"))
-			{
-				switch (sets->visuals.ak47_skin)
-				{
-				case 1: p_material = strstr(name.c_str(), "/v_") ? materials[v_ak47_adidas] : materials[w_ak47_adidas]; break;
-				case 2: p_material = materials[ak47_bloodsport]; break;
-				case 3: p_material = materials[ak47_neon_rider]; break;
-				}
-			}
-			else if (strstr(name.c_str(), "deagle"))
-			{
-				switch (sets->visuals.deagle_skin)
-				{
-				case 1: p_material = strstr(name.c_str(), "/v_") ? materials[v_kitty_deagle] : materials[w_kitty_deagle]; break;
-				}
-			}
-			else if (strstr(name.c_str(), "knife"))
-			{
-				switch (sets->visuals.knife_skin)
-				{
-				case 1: p_material = materials[survival_bowie]; break;
-				case 2: p_material = strstr(name.c_str(), "/v_") ? materials[v_karam] : materials[w_karam]; break;
-				}
-			}
-			else if (strstr(name.c_str(), "c4") && sets->visuals.other_skins[0])
-			{
-				p_material = materials[bomb];
-			}
-			else if (sets->visuals.other_skins[1])
-			{
-				if (strstr(name.c_str(), "flash")) p_material = materials[flashbang];
-				else if (strstr(name.c_str(), "smoke")) p_material = materials[smokegrenade];
-				else if (strstr(name.c_str(), "frag")) p_material = materials[fraggrenade];
-			}
-
-			if (p_material && !p_material->is_error_material()) _model_render->forced_material_override(p_material);
-		}
-
-		imaterial* create(string path)
-		{
-			if (!_mat_sys) return nullptr;
-
-			static int id = 0;
-
-			static const char tmp[] = {
-				"\"VertexLitGeneric\"\
-			\n{\
-			\n\t\"$basetexture\" \"%s\"\
-			\n}\n"
-			};
-
-			char material[512];
-			sprintf_s(material, sizeof(material), tmp, path.c_str());
-
-			char name[512];
-			sprintf_s(name, sizeof(name), "#skin_material%i.vmt", id);
-			id++;
-
-			key_value* keyvalues = (key_value*)key_values::alloc_keyvalue(sizeof(key_value));
-			if (!keyvalues) return nullptr;
-			if (!key_values::singleton()->initialize(keyvalues, (char*)"VertexLitGeneric")) { key_values::free_keyvalue(keyvalues); return nullptr; }
-			if (!key_values::singleton()->load_from_buffer(keyvalues, name, material)) { key_values::free_keyvalue(keyvalues); return nullptr; }
-
-			imaterial* created_material = _mat_sys->create_material(name, (void*)keyvalues);
-			if (!created_material) {
-				key_values::free_keyvalue(keyvalues);
-				return nullptr;
-			}
-			created_material->increment_reference_count();
-			// Texture thiếu -> fallback không override (tránh ô caro tím-đen)
-			if (created_material->is_error_material())
-			{
-				created_material->decrement_reference_count();
-				return nullptr;
-			}
-
-			return created_material;
-		}
-	}
-
 	void on_inject()
 	{
 		for (int ignorez = 0; ignorez < 2; ignorez++)
@@ -456,8 +331,6 @@ namespace models
 				for (int add_shine = 0; add_shine < 2; add_shine++)
 					chams::materials[ignorez][flat][add_shine] = chams::create(ignorez, flat, add_shine);
 
-		for (int id = 0; id < skins::material_max; id++)
-			skins::materials[id] = skins::create(skins::s_material[id]);
 	}
 
 	void run(const DrawModelState_t& state, const ModelRenderInfo_t& p_info, matrix3x4_t* p_custom_bone_to_world)
@@ -515,11 +388,6 @@ namespace models
 		if (!is_player && (sets->visuals.other_chams[0] || sets->visuals.other_chams[1] || sets->visuals.other_chams[2] || sets->visuals.wpn_chams))
 		{
 			chams::other::run(name, model_material[0], state, p_info, p_custom_bone_to_world);
-		}
-
-		if (!is_player && (sets->visuals.ak47_skin > 0 || sets->visuals.deagle_skin > 0 || sets->visuals.knife_skin > 0 || sets->visuals.other_skins[0] || sets->visuals.other_skins[1]))
-		{
-			skins::run(name);
 		}
 
 		end(model_material[0], state, p_info, p_custom_bone_to_world);

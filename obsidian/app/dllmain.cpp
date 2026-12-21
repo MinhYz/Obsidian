@@ -123,43 +123,12 @@ static void AutoInstallCustomModels()
 		}
 	}
 
-	const char* model_packs[] = { "cissia_zzz", "akame" };
-	for (const char* pack : model_packs)
-	{
-		std::vector<std::string> model_sources = {
-			cheatDir + "scripts\\models\\" + pack,
-			cheatDir + "assets\\models\\" + pack,
-			cheatDir + "..\\scripts\\models\\" + pack,
-			cheatDir + "..\\assets\\models\\" + pack,
-			std::string("scripts\\models\\") + pack,
-			std::string("assets\\models\\") + pack,
-			std::string("..\\scripts\\models\\") + pack,
-			std::string("..\\assets\\models\\") + pack
-		};
-
-		for (const auto& src : model_sources)
-		{
-			DWORD attr = GetFileAttributesA(src.c_str());
-			if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))
-			{
-				std::string srcModels = src + "\\models";
-				std::string srcMaterials = src + "\\materials";
-
-				if (GetFileAttributesA(srcModels.c_str()) != INVALID_FILE_ATTRIBUTES)
-				{
-					CopyDirRecursive(srcModels, "cstrike\\models");
-					LogTrace("[+] Auto-Installed Custom 3D Models into 'cstrike\\models' from: " + src);
-				}
-
-				if (GetFileAttributesA(srcMaterials.c_str()) != INVALID_FILE_ATTRIBUTES)
-				{
-					CopyDirRecursive(srcMaterials, "cstrike\\materials");
-					LogTrace("[+] Auto-Installed Custom Materials into 'cstrike\\materials' from: " + src);
-				}
-				break;
-			}
-		}
-	}
+	// Model packs: mỗi thư mục con trong scripts/models/<pack>/ chứa models/ + materials/ (+ sound/)
+	// theo đường dẫn vanilla. Không copy mù lúc inject: dọn backup cũ, quét danh sách pack;
+	// pack đang chọn sẽ được áp (có backup file gốc) ngay sau khi load config.
+	ModelMgr::restore_vanilla();
+	ModelMgr::scan_packs(true);
+	LogTrace("[+] Model packs found: " + std::to_string(ModelMgr::packs.size()));
 
 	std::vector<std::string> font_sources = {
 		cheatDir + "scripts\\fonts",
@@ -374,6 +343,22 @@ DWORD WINAPI MainInitThread(LPVOID lpParam)
 		LogTrace("[4/5] Initializing Cheat Configurations...");
 		configs::on_inject();
 		LogTrace("[+] Configs initialized!");
+
+		// Áp custom model pack đã lưu trong config (có backup/restore file gốc)
+		{
+			ModelMgr::scan_packs();
+			int pidx = sets->visuals.model_pack;
+			if (sets->visuals.enable_custom_model && pidx > 0 && pidx <= (int)ModelMgr::packs.size())
+			{
+				bool ok = ModelMgr::apply_pack(pidx);
+				LogTrace(std::string(ok ? "[+] Applied model pack: " : "[-] Failed to apply model pack: ") + ModelMgr::packs[pidx - 1].name);
+			}
+			else
+			{
+				ModelMgr::restore_vanilla();
+				LogTrace("[*] Model pack: Default (vanilla)");
+			}
+		}
 
 		LogTrace("[5/5] Hooking VMT Game Functions...");
 		hooks::do_them();

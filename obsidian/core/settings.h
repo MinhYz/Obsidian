@@ -189,10 +189,7 @@ public:
 		color esp_ct = color(50, 90, 210);
 		bool fade = true;
 		bool defuser_only_if_need = false;
-		int ak47_skin = 0;
-		int deagle_skin = 0;
-		int knife_skin = 0;
-		bool other_skins[2] = { false, false };
+		// (Weapon skin cũ dùng material vgui/* đã bỏ vì thiếu file; giờ dùng chung Model Pack bên dưới)
 		bool remove[2] = { false, false };
 		bool hitmarker = false;
 		bool bomb_timer = false;
@@ -203,10 +200,9 @@ public:
 		color hand_color = color(255, 40, 90);
 		float fov = 0.0f;
 
-		// Custom 3D Character Model (Cissia ZZZ / Phoenix)
+		// Custom Model Pack (scripts/models/<pack>/): 0 = Default (game gốc), 1..N = pack
 		bool enable_custom_model = false;
-		bool custom_model_local_only = true;
-		int model_selection = 0;
+		int model_pack = 0;
 
 		// Skeleton & Nightmode & Advanced ESP
 		bool skeleton = true;
@@ -316,6 +312,7 @@ public:
 		bool autopistol = false;
 		bool autojump = false;
 		bool autostrafer = false;
+		bool crouch_bhop = false;      // Air Duck: ngồi trong không khí khi bhop (hitbox nhỏ, không mất tốc độ)
 		int aj_percent = 100;
 		bool fl_spam_always = false;
 		int fake_ping = 0;

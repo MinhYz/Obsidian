@@ -5,6 +5,7 @@
 #include "../core/settings.h"
 #include "../sdk/network.h"
 #include "../core/utilities.h"
+#include "sv_pure.h"
 #include "misc_draw.h"
 //ofstream myfile;
 
@@ -152,6 +153,9 @@ namespace misc
 		//}
 	}
 
+	// Silent air-strafe: tự tính hướng wish tối ưu cho air-accel (gần vuông góc với vận tốc),
+	// rồi chiếu vào forward/right của view hiện tại -> KHÔNG xoay view (không đụng AA / Silent Aim).
+	// Chọn phía strafe theo phím A/D user đang giữ (mặc định trái), giữ phía đó suốt lần bay.
 	inline void autostrafer()
 	{
 		if (!global::cmd || !global::local || !global::local->valid()) return;
@@ -160,36 +164,39 @@ namespace misc
 		if (movetype == movetype_ladder || movetype == movetype_noclip) return;
 
 		int flags = global::local->get_flags();
-		static float old_yaw = 0.0f;
-		float current_yaw = global::cmd->viewangles.y;
-		// Cập nhật old_yaw cả khi đang đứng trên đất để tick đầu bay lên không bị giật
-		if (flags & FL_ONGROUND)
-		{
-			old_yaw = current_yaw;
-			return;
-		}
+		if (flags & (FL_ONGROUND | FL_INWATER | FL_WATERJUMP)) return;
 
 		cvector velocity = global::local->get_velocity();
 		float speed = velocity.Length2D();
+		if (speed < 1.0f) return;
 
-		if (speed < 1.0f) { old_yaw = current_yaw; return; }
+		// Giữ phía strafe theo phím trái/phải; nếu không bấm gì thì mặc định trái (+1)
+		static int side = 1;
+		const bool key_a = global::key['A'].load();
+		const bool key_d = global::key['D'].load();
+		if (key_a && !key_d) side = 1;        // A -> strafe trái (yaw tăng)
+		else if (key_d && !key_a) side = -1;  // D -> strafe phải
 
-		float yaw_delta = current_yaw - old_yaw;
-		old_yaw = current_yaw;
+		// Wishdir gần vuông góc với vận tốc (88°): AirAccelerate cap wishspeed = 30 u/s
+		// nên chỉ cần đủ lớn (450) và gần vuông góc để mỗi tick cộng tối đa ~ air_accel*30*dt.
+		const float vel_yaw = atan2f(velocity.y, velocity.x) * 57.2957795f;
+		const float wish_yaw = vel_yaw + (float)side * 88.0f;
+		const float rad = wish_yaw * 0.0174532925f;
+		const float wx = cosf(rad), wy = sinf(rad);
 
-		while (yaw_delta > 180.0f) yaw_delta -= 360.0f;
-		while (yaw_delta < -180.0f) yaw_delta += 360.0f;
+		Vector fwd, right, up;
+		AngleVectors(global::cmd->viewangles, &fwd, &right, &up);
+		fwd.z = 0.0f; right.z = 0.0f;
+		VectorNormalize(fwd); VectorNormalize(right);
 
-		if (fabsf(yaw_delta) > 0.05f)
-		{
-			global::cmd->sidemove = (yaw_delta > 0.0f) ? -450.0f : 450.0f;
-		}
-		else if (global::cmd->mousedx != 0)
-		{
-			global::cmd->sidemove = (global::cmd->mousedx < 0) ? -450.0f : 450.0f;
-		}
+		float fm = (fwd.x * wx + fwd.y * wy) * 450.0f;
+		float sm = (right.x * wx + right.y * wy) * 450.0f;
+		global::cmd->forwardmove = max(-450.0f, min(450.0f, fm));
+		global::cmd->sidemove = max(-450.0f, min(450.0f, sm));
 	}
 
+	// Auto jump thật: tự bấm IN_JUMP khi ở mặt đất, nhả khi trên không (CheckJumpButton cần
+	// IN_JUMP của cmd này bật và cmd trước tắt - "don't pogo stick") -> KHÔNG cần user giữ Space.
 	inline void autojump()
 	{
 		if (!global::cmd || !global::local || !global::local->valid()) return;
@@ -197,34 +204,62 @@ namespace misc
 		int movetype = global::local->get_movetype();
 		if (movetype == movetype_ladder || movetype == movetype_noclip) return;
 
-		if (global::cmd->buttons & IN_JUMP)
+		int flags = global::local->get_flags();
+		// Không chặn nhảy khi đang bơi dưới nước (mất khả năng nổi lên mặt nước)
+		if (flags & (FL_INWATER | FL_WATERJUMP)) return;
+
+		if (flags & FL_ONGROUND)
 		{
-			int flags = global::local->get_flags();
-			// Không chặn nhảy khi đang bơi dưới nước (mất khả năng nổi lên mặt nước)
-			if (flags & (FL_INWATER | FL_WATERJUMP)) return;
-			if (!(flags & FL_ONGROUND))
+			// Hit Chance (%): roll khi chạm đất, thất bại thì chờ ngắn rồi thử lại
+			int chance = max(0, min(100, sets->misc.aj_percent));
+			if (chance >= 100)
 			{
-				global::cmd->buttons &= ~IN_JUMP;
+				global::cmd->buttons |= IN_JUMP;
 			}
 			else
 			{
-				// Hit Chance (%): roll khi chạm đất, thất bại thì chờ ngắn rồi thử lại
-				int chance = max(0, min(100, sets->misc.aj_percent));
-				if (chance < 100)
+				static float retry_at = 0.0f;
+				if (global::realtime < retry_at)
 				{
-					static float retry_at = 0.0f;
-					if (global::realtime < retry_at)
-					{
-						global::cmd->buttons &= ~IN_JUMP;
-						return;
-					}
-					if (chance <= 0 || (rand() % 100) >= chance)
-					{
-						retry_at = global::realtime + 0.05f;
-						global::cmd->buttons &= ~IN_JUMP;
-					}
+					global::cmd->buttons &= ~IN_JUMP;
+					return;
+				}
+				if (chance <= 0 || (rand() % 100) >= chance)
+				{
+					retry_at = global::realtime + 0.05f;
+					global::cmd->buttons &= ~IN_JUMP;
+				}
+				else
+				{
+					global::cmd->buttons |= IN_JUMP;
 				}
 			}
+		}
+		else
+		{
+			// Trên không: nhả jump để tick chạm đất sau jump được (và tránh pogo khi đang bấm giữ)
+			global::cmd->buttons &= ~IN_JUMP;
+		}
+	}
+
+	// Crouch Bhop (Air Duck): trên không giữ IN_DUCK (hitbox duck nhỏ, air không mất tốc độ),
+	// tick chạm đất nhả IN_DUCK để autojump nhảy trước Friction với đủ đà.
+	inline void crouch_bhop()
+	{
+		if (!sets->misc.crouch_bhop || !global::cmd || !global::local || !global::local->valid()) return;
+
+		int movetype = global::local->get_movetype();
+		if (movetype == movetype_ladder || movetype == movetype_noclip) return;
+
+		int flags = global::local->get_flags();
+		if (!(flags & FL_ONGROUND))
+		{
+			global::cmd->buttons |= IN_DUCK;
+		}
+		else if (sets->misc.autojump)
+		{
+			// Chỉ nhả duck trên mặt đất khi đang bhop (autojump bật); không bhop thì tôn trọng Ctrl của user
+			global::cmd->buttons &= ~IN_DUCK;
 		}
 	}
 
@@ -493,6 +528,9 @@ namespace misc
 			return;
 		if (sets->misc.fake_duck_bind.is() == bind_false)
 			return;
+		// Không chạy chung với bhop/crouch-bhop (fake_duck bật/tắt IN_DUCK + choke packet làm mất đà)
+		if (sets->misc.autojump || sets->misc.crouch_bhop)
+			return;
 
 		if (!(global::local->get_flags() & FL_ONGROUND))
 			return;
@@ -576,17 +614,14 @@ namespace misc
 
 	void pure_bypass()
 	{
-		if (!_cvar) return;
-		auto sv_pure = _cvar->find_var("sv_pure");
-		if (sv_pure && sv_pure->m_nValue != 0)
-		{
-			sv_pure->set_value(0);
-		}
+		// Patch thật trong engine.dll: bỏ qua đăng ký pure whitelist (xem features/sv_pure.h).
+		// Tự bật/tắt đúng theo sets->misc.pure_bypass (set cvar phía client như bản cũ không có tác dụng).
+		svpure::apply(sets->misc.pure_bypass);
 	}
 
 	void run()
 	{
-		if (sets->misc.pure_bypass) pure_bypass();
+		if (sets->misc.pure_bypass || svpure::g_applied) pure_bypass();
 
 		// Nightmode / ASUS walls chạy cả khi chết hoặc spectate
 		nightmode();
@@ -615,6 +650,8 @@ namespace misc
 		if (sets->misc.autojump) autojump();
 
 		if (sets->misc.autostrafer) autostrafer();
+
+		if (sets->misc.crouch_bhop) crouch_bhop();
 
 		if (sets->misc.fast_ladder) fast_ladder();
 

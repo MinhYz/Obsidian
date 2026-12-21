@@ -168,13 +168,8 @@ public:
 		*(int*)((dword)this + offsets::model_index) = index;
 	}
 
-	// C_BaseEntity::SetModelIndex virtual (vtable idx 75, RVA 0x91B70 — verified từ client.dll)
-	void set_model_index_virtual(int index)
-	{
-		if (!this || index < 0 || IsBadReadPtr(this, 4) || IsBadReadPtr(*(void**)this, sizeof(DWORD) * 76)) return;
-		typedef void(__thiscall* set_model_index_fn)(void*, int);
-		vfunc< set_model_index_fn >(this, 75)(this, index);
-	}
+	// (Đã bỏ set_model_index_virtual: C_BaseEntity::SetModelIndex là hàm non-virtual trong SDK 2013,
+	//  gọi vtable slot 75 là gọi nhầm hàm khác -> hỏng state/crash. Custom model giờ dùng pack override file.)
 
 	int get_money()
 	{

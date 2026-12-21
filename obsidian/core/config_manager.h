@@ -197,11 +197,7 @@ namespace configs
 
 		//TODO : info_style
 
-		ints.push_back(an_var<int>(&sets->visuals.ak47_skin, "visuals.other", "ak47_skin"));
-		ints.push_back(an_var<int>(&sets->visuals.deagle_skin, "visuals.other", "deagle_skin"));
-		ints.push_back(an_var<int>(&sets->visuals.knife_skin, "visuals.other", "knife_skin"));
-		bools.push_back(an_var<bool>(&sets->visuals.other_skins[0], "visuals.other", "skin_for_c4"));
-		bools.push_back(an_var<bool>(&sets->visuals.other_skins[1], "visuals.other", "skins_for_grenades"));
+		// (ak47_skin/deagle_skin/knife_skin và skin c4/grenade cũ đã bỏ -> dùng Model Pack)
 		bools.push_back(an_var<bool>(&sets->visuals.hitmarker, "visuals.other", "hitmarker"));
 		bools.push_back(an_var<bool>(&sets->visuals.bomb_timer, "visuals.other", "bomb_timer"));
 		bools.push_back(an_var<bool>(&sets->visuals.remove[0], "visuals.other", "remove_smoke"));
@@ -217,6 +213,7 @@ namespace configs
 		bools.push_back(an_var<bool>(&sets->misc.autopistol, "misc", "autopistol"));
 		bools.push_back(an_var<bool>(&sets->misc.autojump, "misc", "autojump"));
 		bools.push_back(an_var<bool>(&sets->misc.autostrafer, "misc", "autostrafer"));
+		bools.push_back(an_var<bool>(&sets->misc.crouch_bhop, "misc", "crouch_bhop"));
 		ints.push_back(an_var<int>(&sets->misc.aj_percent, "misc", "aj_percent"));
 		bools.push_back(an_var<bool>(&sets->misc.killshot, "misc", "killshot"));
 
@@ -290,8 +287,7 @@ namespace configs
 		floats.push_back(an_var<float>(&sets->visuals.viewmodel_fov, "visuals.other", "viewmodel_fov"));
 		floats.push_back(an_var<float>(&sets->visuals.fov, "visuals.other", "fov"));
 		bools.push_back(an_var<bool>(&sets->visuals.enable_custom_model, "visuals.other", "enable_custom_model"));
-		bools.push_back(an_var<bool>(&sets->visuals.custom_model_local_only, "visuals.other", "custom_model_local_only"));
-		ints.push_back(an_var<int>(&sets->visuals.model_selection, "visuals.other", "model_selection"));
+		ints.push_back(an_var<int>(&sets->visuals.model_pack, "visuals.other", "model_pack"));
 		bools.push_back(an_var<bool>(&sets->visuals.skeleton, "visuals.other", "skeleton"));
 		bools.push_back(an_var<bool>(&sets->visuals.nightmode, "visuals.other", "nightmode"));
 		floats.push_back(an_var<float>(&sets->visuals.asus_walls, "visuals.other", "asus_walls"));

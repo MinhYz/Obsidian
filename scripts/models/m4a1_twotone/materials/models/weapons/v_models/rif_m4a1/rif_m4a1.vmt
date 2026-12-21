@@ -1,0 +1,9 @@
+"VertexLitGeneric"
+{
+	// Original shader: VertexLitTexture
+	"$basetexture" "models\weapons\v_models\rif_m4a1\rif_m4a1"
+	"$bumpmap" "models\weapons\v_models\rif_m4a1\rif_m4a1_normal"
+	"$envmap" "env_cubemap"
+	"$normalmapalphaenvmapmask" 1
+	"$selfillum" "1"
+}
